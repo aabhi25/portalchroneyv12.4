@@ -5,14 +5,10 @@ import type { ReactNode } from "react";
 import { SaCard, SaRow } from "@/components/superadmin/AccountPage";
 import type { SummaryResponse } from "@/pages/SuperAdminUsage";
 import { accountHref } from "@/navigation/superAdminAreas";
+import { misTotals, type MISRow, type MisChannel } from "@/pages/SuperAdminMIS";
+import { percentOf } from "@shared/leadSyncBreakdown";
 import { currentIstMonth, formatInr, formatUsd, monthLabel } from "@/components/usage/usageFormat";
 
-interface MISRow {
-  name: string;
-  visitors: { mtd: number; today: number };
-  leads: { mtd: number; today: number };
-  conversations: { mtd: number; today: number };
-}
 
 interface FailedJob { id: string; operation: string; backupType: string | null; startedAt: string }
 interface BackupStats { totalBackups: number; newestBackup: string | null }
@@ -44,11 +40,9 @@ export default function SuperAdminToday() {
   const master = useQuery<MasterSettings>({ queryKey: ["/api/super-admin/master-ai-settings"] });
   const accounts = useQuery<{ total: number }>({ queryKey: ["/api/business-accounts", "count"], queryFn: getJson("/api/business-accounts?limit=1&offset=0") });
 
-  const sum = (pick: (r: MISRow) => { mtd: number; today: number }) =>
-    (mis.data ?? []).reduce((acc, r) => ({ mtd: acc.mtd + pick(r).mtd, today: acc.today + pick(r).today }), { mtd: 0, today: 0 });
-  const visitors = sum(r => r.visitors);
-  const leads = sum(r => r.leads);
-  const chats = sum(r => r.conversations);
+  const totals = misTotals(mis.data ?? []);
+  const sentSub = (ch: MisChannel) =>
+    `${ch.leads.today.toLocaleString()} today · ${ch.lsqAccounts === 0 ? "no LeadSquared" : `${percentOf(ch.sent.mtd, ch.leadsOnLsq.mtd)} sent to LSQ`}`;
 
   const rate = usage.data?.usdInrRate ?? 84;
   const rows = usage.data?.accounts ?? [];
@@ -63,11 +57,12 @@ export default function SuperAdminToday() {
   return (
     <>
       <p className="text-sm text-gray-500">{monthLabel(month)} so far, India time. Tap a number to open its page.</p>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Stat label="Accounts" value={accounts.data?.total ?? "…"} href="/super-admin" />
-        <Stat label="Visitors" value={n(visitors.mtd)} sub={`${visitors.today.toLocaleString()} today`} href="/super-admin/mis" />
-        <Stat label="Leads" value={n(leads.mtd)} sub={`${leads.today.toLocaleString()} today`} href="/super-admin/mis" />
-        <Stat label="Conversations" value={n(chats.mtd)} sub={`${chats.today.toLocaleString()} today`} href="/super-admin/mis" />
+        <Stat label="Opened chat" value={n(totals.visitors.mtd)} sub={`${totals.visitors.today.toLocaleString()} today`} href="/super-admin/mis" />
+        <Stat label="Chats" value={n(totals.conversations.mtd)} sub={`${totals.conversations.today.toLocaleString()} today`} href="/super-admin/mis" />
+        <Stat label="Website leads" value={n(totals.website.leads.mtd)} sub={sentSub(totals.website)} href="/super-admin/mis" />
+        <Stat label="WhatsApp leads" value={n(totals.whatsapp.leads.mtd)} sub={sentSub(totals.whatsapp)} href="/super-admin/mis" />
         <Stat label="AI spend" value={usage.isLoading ? "…" : formatUsd(spend)} sub={formatInr(spend, rate)} href="/super-admin/usage" />
       </div>
 

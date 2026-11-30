@@ -323,3 +323,58 @@ export function renderLeadTablePdf(data: LeadTablePdfData): Buffer {
 
   return toBuffer(doc);
 }
+
+/** Super admin MIS report: one row per partner, month to date and today (India time). */
+export function renderMisPdf(data: {
+  periodText: string;
+  rows: import("./misReport").MisRow[];
+  totals: Omit<import("./misReport").MisRow, "name" | "type" | "accountCount">;
+  sentText: (ch: import("./misReport").MisChannel) => string;
+}): Buffer {
+  const doc = new jsPDF({ orientation: "landscape" });
+  doc.setFontSize(16);
+  doc.setTextColor(107, 33, 168);
+  doc.text("AI Chroney — MIS Report", 14, 18);
+  doc.setFontSize(10);
+  doc.setTextColor(100);
+  doc.text(data.periodText, 14, 25);
+  doc.setFontSize(8.5);
+  doc.text(
+    "Leads include those removed by auto-delete. Sent to LSQ: this month's leads sent to LeadSquared, % of leads of accounts with LeadSquared on that channel. Became leads: website leads ÷ visitors who opened the chat.",
+    14, 31, { maxWidth: doc.internal.pageSize.getWidth() - 28 },
+  );
+
+  const n = (v: number) => v.toLocaleString("en-IN");
+  const head = [
+    [
+      { content: "Partner", rowSpan: 2 },
+      { content: "Type", rowSpan: 2 },
+      { content: "Opened chat", colSpan: 2 },
+      { content: "Chats", colSpan: 2 },
+      { content: "Website leads", colSpan: 3 },
+      { content: "WhatsApp leads", colSpan: 3 },
+      { content: "Became leads", colSpan: 2 },
+    ],
+    ["Month", "Today", "Month", "Today", "Month", "Today", "Sent to LSQ", "Month", "Today", "Sent to LSQ", "Month", "Today"],
+  ];
+  const line = (r: Omit<import("./misReport").MisRow, "name" | "type" | "accountCount">) => [
+    n(r.visitors.mtd), n(r.visitors.today), n(r.conversations.mtd), n(r.conversations.today),
+    n(r.website.leads.mtd), n(r.website.leads.today), data.sentText(r.website),
+    n(r.whatsapp.leads.mtd), n(r.whatsapp.leads.today), data.sentText(r.whatsapp),
+    `${r.conversionRate.mtd.toFixed(2)}%`, `${r.conversionRate.today.toFixed(2)}%`,
+  ];
+  autoTable(doc, {
+    startY: 40,
+    head: head as any,
+    body: data.rows.map(r => [r.name, r.type === "group" ? `Group (${r.accountCount})` : "Account", ...line(r)]),
+    foot: [["Total", "", ...line(data.totals)]],
+    theme: "grid",
+    headStyles: { fillColor: [147, 51, 234], textColor: 255, fontStyle: "bold", halign: "center", fontSize: 8 },
+    footStyles: { fillColor: [243, 232, 255], textColor: [55, 15, 100], fontStyle: "bold", halign: "center", fontSize: 8 },
+    bodyStyles: { fontSize: 8, halign: "center" },
+    columnStyles: { 0: { halign: "left", fontStyle: "bold" } },
+    alternateRowStyles: { fillColor: [250, 245, 255] },
+    styles: { cellPadding: 2.5 },
+  });
+  return toBuffer(doc);
+}
