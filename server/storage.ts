@@ -1,5 +1,6 @@
 // Reference: javascript_database blueprint - updated for chat application
 import { leadHasContact } from "./lib/leadContact";
+import { BUCKET_RANK, channelFromBuckets, deletedLeadBucket, sumChannel, type ChannelSync, type ChannelSyncTotals, type SyncBucket } from "@shared/leadSyncBreakdown";
 import { hasMessageNudgeText, normalizeMessageNudgeItems } from "@shared/messageNudges";
 import { stripProtectedFields } from './lib/safeUpdate';
 import { channelCondition } from './services/chatContext/channelSql';
@@ -193,7 +194,8 @@ import {
   type FacebookFlowSession,
   type InsertFacebookFlowSession,
   type FacebookLeadField,
-  type InsertFacebookLeadField
+  type InsertFacebookLeadField,
+  dataPurgeLog,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, asc, count, inArray, notInArray, sql, and, or, gte, lte, ilike, isNull } from "drizzle-orm";
@@ -588,6 +590,9 @@ export interface IStorage {
       whatsappLeads: number;
       leadsSynced: number;
       whatsappLeadsSynced: number;
+      /** Per channel: sent to LeadSquared, and why the rest weren't (deleted leads included). */
+      website: ChannelSyncTotals;
+      whatsapp: ChannelSyncTotals;
       conversations: number;
       visitors: number;
       products: number;
@@ -600,6 +605,8 @@ export interface IStorage {
       whatsappLeads: number;
       leadsSynced: number;
       whatsappLeadsSynced: number;
+      website: ChannelSync;
+      whatsapp: ChannelSync;
       conversations: number;
       visitors: number;
       products: number;
@@ -755,6 +762,26 @@ function translateBranchingStepIds(branchingCondition: string | null, stepIdMap:
   } catch {
     return branchingCondition;
   }
+}
+
+/** SQL rank of a LeadSquared status, in BUCKET_RANK order (lower = better). */
+function lsqRankSql(column: ReturnType<typeof sql>) {
+  return sql`CASE ${column}
+    WHEN 'synced' THEN 0
+    WHEN 'pending' THEN 1 WHEN 'waiting' THEN 1 WHEN 'waiting_journey' THEN 1
+    WHEN 'invalid_phone' THEN 2
+    WHEN 'failed' THEN 3 WHEN 'permanently_failed' THEN 3 WHEN 'needs_attention' THEN 3
+    WHEN 'disqualified' THEN 4
+    ELSE 5 END`;
+}
+
+function bucketsFromRanks(rows: { r: number; n: number }[]): Partial<Record<SyncBucket, number>> {
+  const out: Partial<Record<SyncBucket, number>> = {};
+  for (const row of rows) {
+    const bucket = BUCKET_RANK[Number(row.r)] ?? "not_tried";
+    out[bucket] = (out[bucket] ?? 0) + Number(row.n);
+  }
+  return out;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -5556,6 +5583,8 @@ export class DatabaseStorage implements IStorage {
       /** Of those, how many are in LeadSquared (website / WhatsApp). */
       leadsSynced: number;
       whatsappLeadsSynced: number;
+      website: ChannelSyncTotals;
+      whatsapp: ChannelSyncTotals;
       conversations: number;
       visitors: number;
       products: number;
@@ -5569,6 +5598,8 @@ export class DatabaseStorage implements IStorage {
       /** Of those, how many are in LeadSquared (website / WhatsApp). */
       leadsSynced: number;
       whatsappLeadsSynced: number;
+      website: ChannelSync;
+      whatsapp: ChannelSync;
       conversations: number;
       visitors: number;
       products: number;
@@ -5586,6 +5617,8 @@ export class DatabaseStorage implements IStorage {
       /** Of those, how many are in LeadSquared (website / WhatsApp). */
       leadsSynced: number;
       whatsappLeadsSynced: number;
+      website: ChannelSync;
+      whatsapp: ChannelSync;
       conversations: number;
       visitors: number;
       products: number;
@@ -5630,13 +5663,14 @@ export class DatabaseStorage implements IStorage {
             WHEN ${leads.phone} IS NOT NULL AND ${leads.phone} != '' THEN ${leads.phone}
             ELSE ${leads.id}::text
           END`;
-      const [leadResult] = await db
-        .select({ 
-          count: sql<number>`COUNT(DISTINCT ${leadKey})::integer`,
-          synced: sql<number>`COUNT(DISTINCT CASE WHEN ${leads.leadsquaredSyncStatus} = 'synced' THEN ${leadKey} END)::integer`,
-        })
-        .from(leads)
-        .where(and(...leadConditions));
+      // Each person's best LeadSquared state (sent beats waiting beats failed …), then counted
+      // per state; the states add up to the de-duplicated lead count.
+      const webRank = lsqRankSql(sql`${leads.leadsquaredSyncStatus}`);
+      const webRanks = await db.execute<{ r: number; n: number }>(sql`
+        SELECT r, count(*)::int AS n FROM (
+          SELECT MIN(${webRank}) AS r FROM ${leads} WHERE ${and(...leadConditions)} GROUP BY ${leadKey}
+        ) per_person GROUP BY r
+      `);
       
       // Build date filter conditions for conversations
       const conversationConditions = [eq(conversations.businessAccountId, accountId)];
@@ -5701,25 +5735,45 @@ export class DatabaseStorage implements IStorage {
       // not just a message, and (if the account requires PAN + email) qualified.
       const { isQualificationRequired } = await import('./services/leadQualificationService');
       const qualifiedOnly = await isQualificationRequired(accountId);
-      const waResult = await db.execute<{ n: number; synced: number }>(sql`
-        SELECT COUNT(*)::int AS n, (COUNT(*) FILTER (WHERE leadsquared_sync_status = 'synced'))::int AS synced FROM whatsapp_leads
+      const waRanks = await db.execute<{ r: number; n: number }>(sql`
+        SELECT ${lsqRankSql(sql`leadsquared_sync_status`)} AS r, COUNT(*)::int AS n FROM whatsapp_leads
         WHERE business_account_id = ${accountId}
           AND direction = 'incoming' AND status != 'message_only'
           ${qualifiedOnly ? sql`AND qualified_at IS NOT NULL` : sql``}
           ${dateFrom ? sql`AND received_at >= ${dateFrom}` : sql``}
           ${dateTo ? sql`AND received_at <= ${dateTo}` : sql``}
+        GROUP BY 1
       `);
-      const whatsappLeadCount = Number(waResult.rows[0]?.n ?? 0);
-      const whatsappSyncedCount = Number(waResult.rows[0]?.synced ?? 0);
+
+      // Leads removed by auto-delete still count, with the LeadSquared state they had then.
+      const deletedRows = await db.execute<{ t: string; lsq: string | null; synced: boolean; n: number }>(sql`
+        SELECT record_type AS t, lsq_status AS lsq, synced, count(DISTINCT record_id)::int AS n FROM ${dataPurgeLog}
+        WHERE business_account_id = ${accountId} AND record_type IN ('lead', 'whatsapp_lead') AND count_in_analytics = true
+          ${dateFrom ? sql`AND captured_at >= ${dateFrom}` : sql``}
+          ${dateTo ? sql`AND captured_at <= ${dateTo}` : sql``}
+        GROUP BY 1, 2, 3
+      `);
+      const webBuckets = bucketsFromRanks(webRanks.rows);
+      const waBuckets = bucketsFromRanks(waRanks.rows);
+      for (const d of deletedRows.rows) {
+        const target = d.t === 'lead' ? webBuckets : waBuckets;
+        const b = deletedLeadBucket(d.lsq, d.synced === true);
+        target[b] = (target[b] ?? 0) + Number(d.n);
+      }
+      const { whatsappLsqConfigured } = await import('./services/whatsappLeadLsqSync');
+      const website = channelFromBuckets(webBuckets, lsqOn.has(accountId));
+      const whatsapp = channelFromBuckets(waBuckets, await whatsappLsqConfigured(accountId).catch(() => false));
 
       const accountMetrics = {
         businessAccountId: accountId,
         businessName: account.name,
-        leads: (leadResult?.count || 0) + purged.leads.total,
-        whatsappLeads: whatsappLeadCount,
-        // Leads removed by auto-delete keep no CRM status, so they aren't counted as synced.
-        leadsSynced: Number(leadResult?.synced || 0),
-        whatsappLeadsSynced: whatsappSyncedCount,
+        // Deleted leads are in both channels' counts (with the status they had when deleted).
+        leads: website.leads,
+        whatsappLeads: whatsapp.leads,
+        leadsSynced: website.sent,
+        whatsappLeadsSynced: whatsapp.sent,
+        website,
+        whatsapp,
         conversations: (conversationResult?.count || 0) + purged.conversations.total,
         visitors: visitorCount,
         products: productResult?.count || 0,
@@ -5745,6 +5799,8 @@ export class DatabaseStorage implements IStorage {
         whatsappLeads: totalWhatsappLeads,
         leadsSynced: totalLeadsSynced,
         whatsappLeadsSynced: totalWhatsappLeadsSynced,
+        website: sumChannel(accountBreakdown.map(a => a.website)),
+        whatsapp: sumChannel(accountBreakdown.map(a => a.whatsapp)),
         conversations: totalConversations,
         visitors: totalVisitors,
         products: totalProducts,

@@ -414,6 +414,9 @@ export const dataPurgeLog = pgTable("data_purge_log", {
   synced: boolean("synced").notNull().default(false),
   syncedAt: timestamp("synced_at"),
   crmLeadId: text("crm_lead_id"), // LeadSquared / Salesforce ID, to trace the record in the client's CRM
+  // The lead's own LeadSquared status when it was deleted ('synced', 'failed', 'waiting', …), so
+  // Insights can say why a deleted lead was or wasn't sent. Null on rows written before 0075.
+  lsqStatus: text("lsq_status"),
   source: text("source"), // leads: 'form' | 'journey' | 'chat'; conversations: 'journey' | 'form' | 'chat'
   isDiscount: boolean("is_discount").notNull().default(false),
   isPaid: boolean("is_paid").notNull().default(false), // lead came from a URL with utm_ params

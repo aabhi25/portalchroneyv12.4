@@ -1,4 +1,21 @@
 import { normalizeCountryCode, normalizePhoneCodeStyle } from "@shared/phoneFormat";
+import { sumChannel, emptyNotSent, NOT_SENT_REASONS, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
+
+/** Numbers-only copies of the page's per-channel figures for the Insights PDF (posted by the browser). */
+function pdfNotSent(raw: any) {
+  const out = emptyNotSent();
+  for (const r of NOT_SENT_REASONS) out[r] = Number(raw?.[r] ?? 0) || 0;
+  return out;
+}
+function pdfChannelTotals(raw: any): ChannelSyncTotals | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const n = (v: any) => Number(v ?? 0) || 0;
+  return { leads: n(raw.leads), sent: n(raw.sent), leadsOnLsq: n(raw.leadsOnLsq), notSent: pdfNotSent(raw.notSent), noLsqLeads: n(raw.noLsqLeads), lsqAccounts: n(raw.lsqAccounts) };
+}
+function pdfChannel(raw: any): ChannelSync | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  return { leads: Number(raw.leads ?? 0) || 0, sent: Number(raw.sent ?? 0) || 0, notSent: pdfNotSent(raw.notSent), lsqConnected: raw.lsqConnected === true };
+}
 import { leadHasContact } from "./lib/leadContact";
 import { fetchWithTimeout, LONG_FETCH_TIMEOUT_MS } from "./lib/fetchWithTimeout";
 import type { Express, Request, Response as ExpressResponse } from "express";
@@ -12126,6 +12143,8 @@ Return ONLY the refined instruction, nothing else.`
             whatsappLeads: 0,
             leadsSynced: 0,
             whatsappLeadsSynced: 0,
+            website: sumChannel([]),
+            whatsapp: sumChannel([]),
             conversations: 0,
             visitors: 0,
             products: 0,
@@ -12170,6 +12189,8 @@ Return ONLY the refined instruction, nothing else.`
           leads: Number(body?.totals?.leads ?? 0),
           whatsappLeads: Number(body?.totals?.whatsappLeads ?? 0),
           conversations: Number(body?.totals?.conversations ?? 0),
+          website: pdfChannelTotals(body?.totals?.website),
+          whatsapp: pdfChannelTotals(body?.totals?.whatsapp),
         },
         accountBreakdown: Array.isArray(body.accountBreakdown)
           ? body.accountBreakdown.map((a: any) => ({
@@ -12177,6 +12198,8 @@ Return ONLY the refined instruction, nothing else.`
               leads: Number(a?.leads ?? 0),
               whatsappLeads: Number(a?.whatsappLeads ?? 0),
               conversations: Number(a?.conversations ?? 0),
+              website: pdfChannel(a?.website),
+              whatsapp: pdfChannel(a?.whatsapp),
             }))
           : [],
       });

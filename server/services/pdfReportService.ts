@@ -1,13 +1,14 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { NOT_SENT_LABEL, NOT_SENT_REASONS, percentOf, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 
 export interface InsightsPdfData {
   groupName: string;
   dateRangeText: string;
   generatedText: string;
   // WhatsApp leads are printed only when there are some (same as the page).
-  totals: { leads: number; whatsappLeads?: number; conversations: number };
-  accountBreakdown: Array<{ businessName: string; leads: number; whatsappLeads?: number; conversations: number }>;
+  totals: { leads: number; whatsappLeads?: number; conversations: number; website?: ChannelSyncTotals; whatsapp?: ChannelSyncTotals };
+  accountBreakdown: Array<{ businessName: string; leads: number; whatsappLeads?: number; conversations: number; website?: ChannelSync; whatsapp?: ChannelSync }>;
 }
 
 export interface AnalyticsPdfData {
@@ -64,53 +65,87 @@ export function renderInsightsPdf(data: InsightsPdfData): Buffer {
   doc.text(`Report Period: ${data.dateRangeText}`, pageWidth / 2, 28, { align: "center" });
   doc.text(`Generated: ${data.generatedText}`, pageWidth / 2, 34, { align: "center" });
 
-  doc.setTextColor(0);
-  doc.setFontSize(14);
-  doc.text("Summary", 14, 48);
-
-  doc.setFontSize(11);
-  const totalConvRate = data.totals.conversations > 0
-    ? ((data.totals.leads / data.totals.conversations) * 100).toFixed(1)
-    : "0";
   const showWhatsapp = (data.totals.whatsappLeads ?? 0) > 0;
-  let y = 58;
-  if (showWhatsapp) {
-    doc.text(`Total Leads: ${data.totals.leads + data.totals.whatsappLeads!} (website + WhatsApp)`, 14, y);
-    y += 8;
+  const web = data.totals.website;
+  const wa = data.totals.whatsapp;
+  // LeadSquared figures only when some account of the group uses it (same as the page).
+  const showLsq = !!web && !!wa && (web.lsqAccounts + (showWhatsapp ? wa.lsqAccounts : 0)) > 0;
+  const rate = (leads: number, chats: number) => (chats > 0 ? `${((leads / chats) * 100).toFixed(1)}%` : "—");
+  /** A line that may wrap; moves y below every wrapped line. */
+  const para = (text: string) => {
+    const lines = doc.splitTextToSize(text, pageWidth - 28) as string[];
+    doc.text(lines, 14, y);
+    y += lines.length * 5.5 + 1.5;
+  };
+
+  doc.setTextColor(0);
+  let y = 48;
+  if (showLsq) {
+    const leadsAll = web!.leads + (showWhatsapp ? wa!.leads : 0);
+    const sentAll = web!.sent + (showWhatsapp ? wa!.sent : 0);
+    const onLsq = web!.leadsOnLsq + (showWhatsapp ? wa!.leadsOnLsq : 0);
+    doc.setFontSize(12);
+    para(`All channels: ${leadsAll} leads, ${sentAll} sent to LeadSquared (${percentOf(sentAll, onLsq)} of leads on accounts with LeadSquared)`);
+    y += 5;
   }
-  doc.text(`${showWhatsapp ? "Website Leads" : "Total Leads"}: ${data.totals.leads}`, 14, y);
-  if (showWhatsapp) {
+
+  /** One channel's block: leads, sent, and why the rest weren't sent. */
+  const channelBlock = (title: string, leads: number, totals: ChannelSyncTotals | undefined, lines: string[] = []) => {
+    doc.setFontSize(14);
+    doc.text(title, 14, y);
     y += 8;
-    doc.text(`WhatsApp Leads: ${data.totals.whatsappLeads}`, 14, y);
-  }
-  y += 8;
-  doc.text(`Total Conversations: ${data.totals.conversations}`, 14, y);
-  y += 8;
-  doc.text(`Conversion Rate: ${totalConvRate}%${showWhatsapp ? " (website leads / conversations)" : ""}`, 14, y);
+    doc.setFontSize(11);
+    para(`Leads: ${leads}`);
+    if (showLsq && totals && totals.lsqAccounts > 0) {
+      para(`Sent to LeadSquared: ${totals.sent} (${percentOf(totals.sent, totals.leadsOnLsq)} of ${totals.leadsOnLsq} leads on accounts with LeadSquared)`);
+      const notSent = totals.leadsOnLsq - totals.sent;
+      if (notSent > 0) {
+        const why = NOT_SENT_REASONS.filter(r => totals.notSent[r] > 0).map(r => `${NOT_SENT_LABEL[r]} ${totals.notSent[r]}`).join(", ");
+        para(`Not sent: ${notSent}${why ? ` (${why})` : ""}`);
+      }
+      if (totals.noLsqLeads > 0) {
+        doc.setTextColor(100);
+        para(`${totals.noLsqLeads} more from accounts without LeadSquared on this channel (not counted in the %).`);
+        doc.setTextColor(0);
+      }
+    }
+    for (const line of lines) para(line);
+    y += 5;
+  };
+
+  channelBlock(showWhatsapp ? "Website" : "Leads", data.totals.leads, web,
+    [`Chats: ${data.totals.conversations} (${rate(data.totals.leads, data.totals.conversations)} became leads)`]);
+  if (showWhatsapp) channelBlock("WhatsApp", data.totals.whatsappLeads ?? 0, wa);
 
   if (data.accountBreakdown.length > 0) {
     doc.setFontSize(14);
-    doc.text("Breakdown by Account", 14, y + 16);
+    doc.text("Breakdown by Account", 14, y + 4);
+    const sentCell = (c?: ChannelSync) => (c && c.lsqConnected ? `${c.sent} (${percentOf(c.sent, c.leads)})` : "-");
+    const head = ["Account", "Website leads"];
+    if (showLsq) head.push("Website sent to LSQ");
+    if (showWhatsapp) head.push("WhatsApp leads");
+    if (showWhatsapp && showLsq) head.push("WhatsApp sent to LSQ");
+    if (showWhatsapp) head.push("Total leads");
+    head.push("Chats", "Became leads");
 
     const tableData = data.accountBreakdown
       .slice()
-      .sort((a, b) => b.conversations - a.conversations)
-      .map((account) => {
-        const rate = account.conversations > 0
-          ? ((account.leads / account.conversations) * 100).toFixed(1) + "%"
-          : "0%";
-        return showWhatsapp
-          ? [account.businessName, account.leads.toString(), String(account.whatsappLeads ?? 0), String(account.leads + (account.whatsappLeads ?? 0)), account.conversations.toString(), rate]
-          : [account.businessName, account.leads.toString(), account.conversations.toString(), rate];
+      .sort((a, b) => (b.leads + (b.whatsappLeads ?? 0)) - (a.leads + (a.whatsappLeads ?? 0)) || b.conversations - a.conversations)
+      .map((a) => {
+        const row = [a.businessName, String(a.leads)];
+        if (showLsq) row.push(sentCell(a.website));
+        if (showWhatsapp) row.push(String(a.whatsappLeads ?? 0));
+        if (showWhatsapp && showLsq) row.push(sentCell(a.whatsapp));
+        if (showWhatsapp) row.push(String(a.leads + (a.whatsappLeads ?? 0)));
+        row.push(String(a.conversations), rate(a.leads, a.conversations));
+        return row;
       });
 
     autoTable(doc, {
-      startY: y + 22,
-      head: [showWhatsapp
-        ? ["Account", "Website Leads", "WhatsApp Leads", "Total Leads", "Chats", "Conv. Rate"]
-        : ["Account", "Leads", "Chats", "Conv. Rate"]],
+      startY: y + 10,
+      head: [head],
       body: tableData,
-      styles: { fontSize: 10 },
+      styles: { fontSize: 9 },
       headStyles: { fillColor: [124, 58, 237] },
     });
   }

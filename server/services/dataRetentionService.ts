@@ -325,6 +325,7 @@ export async function purgeAccount(accountId: string, policy: EffectiveRetention
         synced: state.synced,
         syncedAt: state.syncedAt,
         crmLeadId: l.lsqId || l.sfId || l.merId || null,
+        lsqStatus: l.lsqStatus ?? null,
         source: cls.source,
         isDiscount: cls.isDiscount,
         isPaid: cls.isPaid,

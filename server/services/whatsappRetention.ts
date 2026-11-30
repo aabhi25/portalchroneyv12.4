@@ -15,7 +15,7 @@
  * Synced = every CRM that WhatsApp leads go to (LeadSquared for WhatsApp, the custom CRM) confirmed it.
  */
 import crypto from "crypto";
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { customCrmSettings, dataPurgeLog, whatsappFlowSessions, whatsappHandoffs, whatsappLeads, whatsappSessions } from "@shared/schema";
 import { RETENTION_IDLE_GUARD_MINUTES, type RetentionPolicySettings } from "@shared/dataRetentionPolicy";
@@ -121,11 +121,16 @@ export async function purgeWhatsapp(accountId: string, policy: RetentionPolicySe
     const decision = decideWhatsappPerson(p, policy, now);
     if (!decision.due) continue;
     const chatId = crypto.createHash("sha256").update(`${accountId}:${p.phone}`).digest("hex").slice(0, 32);
+    // Each lead keeps its own date and LeadSquared status, so Insights can still count it by
+    // day and say whether it was sent. Only incoming leads count, as on the live Insights.
+    const own = new Map((await db.select({ id: whatsappLeads.id, receivedAt: whatsappLeads.receivedAt, direction: whatsappLeads.direction, lsqStatus: whatsappLeads.leadsquaredSyncStatus })
+      .from(whatsappLeads).where(inArray(whatsappLeads.id, p.leadIds.length ? p.leadIds : ["-"]))).map((l) => [l.id, l]));
     await db.insert(dataPurgeLog).values([
       ...p.leadIds.map((id) => ({
-        businessAccountId: accountId, recordType: "whatsapp_lead", recordId: id, capturedAt: p.firstLeadAt ?? p.firstAt,
+        businessAccountId: accountId, recordType: "whatsapp_lead", recordId: id, capturedAt: own.get(id)?.receivedAt ?? p.firstLeadAt ?? p.firstAt,
         purgedAt: new Date(), reason: decision.reason, synced: p.allSynced, syncedAt: p.allSynced ? p.syncedAt : null,
-        crmLeadId: p.crmLeadId, source: "whatsapp", countInAnalytics: policy.keepAnonymousCounts,
+        crmLeadId: p.crmLeadId, lsqStatus: own.get(id)?.lsqStatus ?? null, source: "whatsapp",
+        countInAnalytics: policy.keepAnonymousCounts && (own.get(id)?.direction ?? "incoming") === "incoming",
       })),
       {
         businessAccountId: accountId, recordType: "whatsapp_chat", recordId: chatId, capturedAt: p.firstAt,

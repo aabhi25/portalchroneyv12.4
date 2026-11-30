@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useRoute, useLocation } from "wouter";
 import { HideInHub } from "@/components/hub/HideInHub";
@@ -22,6 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import { format, subDays, subMonths } from "date-fns";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { FaWhatsapp } from "react-icons/fa";
+import { NOT_SENT_LABEL, NOT_SENT_REASONS, percentOf, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 import { 
   BarChart3, 
   MessageSquare, 
@@ -31,11 +32,8 @@ import {
   ArrowLeft,
   Download,
   Pencil,
-  TrendingUp,
   FileText,
   Loader2,
-  Users,
-  CheckCircle2
 } from "lucide-react";
 
 type DateFilterType = "today" | "yesterday" | "last7days" | "currentMonth" | "lastMonth" | "custom" | "lifetime";
@@ -56,6 +54,9 @@ interface GroupInsights {
     /** Of those, how many are in LeadSquared. */
     leadsSynced?: number;
     whatsappLeadsSynced?: number;
+    /** Per channel: sent to LeadSquared and why the rest weren't (deleted leads included). */
+    website?: ChannelSyncTotals;
+    whatsapp?: ChannelSyncTotals;
     conversations: number;
     visitors: number;
     products: number;
@@ -69,6 +70,8 @@ interface GroupInsights {
     /** Of those, how many are in LeadSquared. */
     leadsSynced?: number;
     whatsappLeadsSynced?: number;
+    website?: ChannelSync;
+    whatsapp?: ChannelSync;
     conversations: number;
     visitors: number;
     products: number;
@@ -252,11 +255,11 @@ export default function GroupInsightsPage() {
   const showWhatsappLeads = (groupInsights?.totals.whatsappLeads ?? 0) > 0;
   // "Synced to LeadSquared" only for groups where some account uses LeadSquared.
   const showSynced = (groupInsights?.leadsquaredAccounts ?? 0) > 0;
-  const syncedOf = (x: { leads: number; whatsappLeads?: number; leadsSynced?: number; whatsappLeadsSynced?: number }) => ({
-    total: x.leads + (x.whatsappLeads ?? 0),
-    synced: (x.leadsSynced ?? 0) + (x.whatsappLeadsSynced ?? 0),
-  });
-  const pctOf = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—");
+  const pctOf = percentOf;
+  const webTotals = groupInsights?.totals.website;
+  const waTotals = groupInsights?.totals.whatsapp;
+  /** "Became leads": website leads per website chat. */
+  const leadRate = (leads: number, chats: number) => (chats > 0 ? `${((leads / chats) * 100).toFixed(1)}%` : "—");
 
   const downloadPDF = async () => {
     if (!groupInsights || !group) return;
@@ -278,12 +281,16 @@ export default function GroupInsightsPage() {
             leads: groupInsights.totals.leads,
             whatsappLeads: groupInsights.totals.whatsappLeads ?? 0,
             conversations: groupInsights.totals.conversations,
+            website: groupInsights.totals.website,
+            whatsapp: groupInsights.totals.whatsapp,
           },
           accountBreakdown: groupInsights.accountBreakdown.map((a) => ({
             businessName: a.businessName,
             leads: a.leads,
             whatsappLeads: a.whatsappLeads ?? 0,
             conversations: a.conversations,
+            website: a.website,
+            whatsapp: a.whatsapp,
           })),
         }),
       });
@@ -546,79 +553,42 @@ export default function GroupInsightsPage() {
             </div>
           ) : groupInsights ? (
             <>
-              <div className={`grid gap-4 ${showWhatsappLeads ? (showSynced ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-2 lg:grid-cols-5") : showSynced ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-3"}`}>
+              {showSynced && webTotals && waTotals && (() => {
+                const leadsAll = webTotals.leads + (showWhatsappLeads ? waTotals.leads : 0);
+                const sentAll = webTotals.sent + (showWhatsappLeads ? waTotals.sent : 0);
+                const onLsq = webTotals.leadsOnLsq + (showWhatsappLeads ? waTotals.leadsOnLsq : 0);
+                return (
+                  <p className="text-[15px] text-gray-700" data-testid="group-insights-summary">
+                    <span className="font-semibold text-gray-900">All channels:</span> {leadsAll} leads ·{" "}
+                    <span className="font-semibold text-emerald-700">{sentAll} sent to LeadSquared</span>{" "}
+                    <span className="text-muted-foreground">({pctOf(sentAll, onLsq)} of leads on accounts with LeadSquared)</span>
+                  </p>
+                );
+              })()}
+
+              <div className={`grid gap-4 ${showWhatsappLeads ? "lg:grid-cols-2" : ""}`}>
+                <ChannelCard
+                  title={showWhatsappLeads ? "Website" : "Leads"}
+                  icon={<Contact className="w-5 h-5" />}
+                  leads={groupInsights.totals.leads}
+                  totals={showSynced ? webTotals : undefined}
+                  extra={
+                    <p className="text-[13px] text-muted-foreground" data-testid="group-insights-chats">
+                      <MessageSquare className="mr-1 inline h-4 w-4 -translate-y-px" />
+                      {groupInsights.totals.conversations} chats · {leadRate(groupInsights.totals.leads, groupInsights.totals.conversations)} became leads
+                    </p>
+                  }
+                  testId="group-insights-website"
+                />
                 {showWhatsappLeads && (
-                  <Card className="col-span-2 lg:col-span-1">
-                    <CardContent className="pt-6 text-center">
-                      <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                        <Users className="w-5 h-5 flex-shrink-0" />
-                        <span className="text-sm font-medium">Total leads</span>
-                      </div>
-                      <div className="text-3xl font-bold">{groupInsights.totals.leads + (groupInsights.totals.whatsappLeads ?? 0)}</div>
-                      <p className="text-xs text-muted-foreground mt-1">Website + WhatsApp</p>
-                    </CardContent>
-                  </Card>
+                  <ChannelCard
+                    title="WhatsApp"
+                    icon={<FaWhatsapp className="w-5 h-5" />}
+                    leads={groupInsights.totals.whatsappLeads ?? 0}
+                    totals={showSynced ? waTotals : undefined}
+                    testId="group-insights-whatsapp"
+                  />
                 )}
-                {showSynced && (() => {
-                  const t = syncedOf(groupInsights.totals);
-                  return (
-                    <Card className={showWhatsappLeads ? "" : "col-span-2 lg:col-span-1"} data-testid="group-insights-synced">
-                      <CardContent className="pt-6 text-center">
-                        <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                          <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-600" />
-                          <span className="text-sm font-medium">Synced to LeadSquared</span>
-                        </div>
-                        <div className="text-3xl font-bold text-emerald-700">{t.synced}</div>
-                        <p className="text-xs text-muted-foreground mt-1">{pctOf(t.synced, t.total)} of {t.total} total leads</p>
-                      </CardContent>
-                    </Card>
-                  );
-                })()}
-                <Card>
-                  <CardContent className="pt-6 text-center">
-                    <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                      <Contact className="w-5 h-5 flex-shrink-0" />
-                      <span className="text-sm font-medium">{showWhatsappLeads ? "Website leads" : "Leads"}</span>
-                    </div>
-                    <div className="text-3xl font-bold">{groupInsights.totals.leads}</div>
-                  </CardContent>
-                </Card>
-                {showWhatsappLeads && (
-                  <Card>
-                    <CardContent className="pt-6 text-center">
-                      <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                        <FaWhatsapp className="w-5 h-5 flex-shrink-0" />
-                        <span className="text-sm font-medium">WhatsApp leads</span>
-                      </div>
-                      <div className="text-3xl font-bold">{groupInsights.totals.whatsappLeads}</div>
-                    </CardContent>
-                  </Card>
-                )}
-                <Card>
-                  <CardContent className="pt-6 text-center">
-                    <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                      <MessageSquare className="w-5 h-5 flex-shrink-0" />
-                      <span className="text-sm font-medium">Conversations</span>
-                    </div>
-                    <div className="text-3xl font-bold">{groupInsights.totals.conversations}</div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6 text-center">
-                    <div className="flex items-center justify-center gap-1.5 text-muted-foreground mb-2">
-                      <TrendingUp className="w-5 h-5 flex-shrink-0" />
-                      <span className="text-sm font-medium">Conversion Rate</span>
-                    </div>
-                    <div className="text-3xl font-bold">
-                      {groupInsights.totals.conversations > 0
-                        ? ((groupInsights.totals.leads / groupInsights.totals.conversations) * 100).toFixed(1)
-                        : "0"}%
-                    </div>
-                    {showWhatsappLeads && (
-                      <p className="text-xs text-muted-foreground mt-1">Website leads ÷ conversations</p>
-                    )}
-                  </CardContent>
-                </Card>
               </div>
 
               {groupInsights.accountBreakdown.length > 0 && (
@@ -628,24 +598,27 @@ export default function GroupInsightsPage() {
                     <div className="border rounded-lg overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead className="bg-muted/50">
+                          {(showWhatsappLeads || showSynced) && (
+                            <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                              <th className="p-2" />
+                              <th className="p-2 text-center font-semibold border-l" colSpan={showSynced ? 2 : 1}>Website</th>
+                              {showWhatsappLeads && <th className="p-2 text-center font-semibold border-l" colSpan={showSynced ? 2 : 1}>WhatsApp</th>}
+                              <th className="p-2 border-l" colSpan={showWhatsappLeads ? 3 : 2} />
+                            </tr>
+                          )}
                           <tr>
                             <th className="text-left p-3 font-medium whitespace-nowrap">Account</th>
-                            <th className="text-center p-3 font-medium whitespace-nowrap">{showWhatsappLeads ? "Website leads" : "Leads"}</th>
-                            {showWhatsappLeads && (
-                              <th className="text-center p-3 font-medium whitespace-nowrap">WhatsApp leads</th>
-                            )}
-                            {showWhatsappLeads && (
-                              <th className="text-center p-3 font-medium whitespace-nowrap">Total leads</th>
-                            )}
-                            {showSynced && (
-                              <th className="text-center p-3 font-medium whitespace-nowrap">Synced to LSQ</th>
-                            )}
-                            <th className="text-center p-3 font-medium whitespace-nowrap">Chats</th>
-                            <th className="text-center p-3 font-medium whitespace-nowrap">Conv. Rate</th>
+                            <th className="text-center p-3 font-medium whitespace-nowrap border-l">Leads</th>
+                            {showSynced && <th className="text-center p-3 font-medium whitespace-nowrap">Sent to LSQ</th>}
+                            {showWhatsappLeads && <th className="text-center p-3 font-medium whitespace-nowrap border-l">Leads</th>}
+                            {showWhatsappLeads && showSynced && <th className="text-center p-3 font-medium whitespace-nowrap">Sent to LSQ</th>}
+                            {showWhatsappLeads && <th className="text-center p-3 font-medium whitespace-nowrap border-l">Total leads</th>}
+                            <th className={`text-center p-3 font-medium whitespace-nowrap ${showWhatsappLeads ? "" : "border-l"}`}>Chats</th>
+                            <th className="text-center p-3 font-medium whitespace-nowrap">Became leads</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {groupInsights.accountBreakdown.slice().sort((a, b) => b.conversations - a.conversations).map((account) => (
+                          {groupInsights.accountBreakdown.slice().sort((a, b) => (b.leads + (b.whatsappLeads ?? 0)) - (a.leads + (a.whatsappLeads ?? 0)) || b.conversations - a.conversations).map((account) => (
                             <tr key={account.businessAccountId} className="border-t hover:bg-muted/30 transition-colors">
                               <td className="p-3">
                                 <div className="flex items-center gap-2 whitespace-nowrap">
@@ -653,34 +626,23 @@ export default function GroupInsightsPage() {
                                   <span>{account.businessName}</span>
                                 </div>
                               </td>
-                              <td className="text-center p-3 font-medium">{account.leads}</td>
-                              {showWhatsappLeads && (
-                                <td className="text-center p-3 font-medium">{account.whatsappLeads ?? 0}</td>
-                              )}
-                              {showWhatsappLeads && (
-                                <td className="text-center p-3 font-semibold">{account.leads + (account.whatsappLeads ?? 0)}</td>
-                              )}
-                              {showSynced && (() => {
-                                const a = syncedOf(account);
-                                return (
-                                  <td className="text-center p-3 font-medium whitespace-nowrap">
-                                    {account.leadsquaredEnabled || a.synced > 0
-                                      ? <>{a.synced} <span className="text-xs font-normal text-muted-foreground">({pctOf(a.synced, a.total)})</span></>
-                                      : <span className="text-muted-foreground" title="LeadSquared is off for this account">—</span>}
-                                  </td>
-                                );
-                              })()}
-                              <td className="text-center p-3 font-medium">{account.conversations}</td>
-                              <td className="text-center p-3 font-medium">
-                                {account.conversations > 0
-                                  ? ((account.leads / account.conversations) * 100).toFixed(1)
-                                  : "0"}%
-                              </td>
+                              <td className="text-center p-3 font-medium border-l">{account.leads}</td>
+                              {showSynced && <SentCell channel={account.website} />}
+                              {showWhatsappLeads && <td className="text-center p-3 font-medium border-l">{account.whatsappLeads ?? 0}</td>}
+                              {showWhatsappLeads && showSynced && <SentCell channel={account.whatsapp} />}
+                              {showWhatsappLeads && <td className="text-center p-3 font-semibold border-l">{account.leads + (account.whatsappLeads ?? 0)}</td>}
+                              <td className={`text-center p-3 font-medium ${showWhatsappLeads ? "" : "border-l"}`}>{account.conversations}</td>
+                              <td className="text-center p-3 font-medium">{leadRate(account.leads, account.conversations)}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
+                    {showSynced && (
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        "Sent to LSQ" counts leads that reached LeadSquared, including leads auto-delete has since removed. "—" means the account has no LeadSquared on that channel.
+                      </p>
+                    )}
                   </CardContent>
                 </Card>
               )}
@@ -726,5 +688,79 @@ export default function GroupInsightsPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** One channel (website or WhatsApp): its leads, how many reached LeadSquared, and why the rest didn't. */
+function ChannelCard({ title, icon, leads, totals, extra, testId }: {
+  title: string;
+  icon: ReactNode;
+  leads: number;
+  /** Absent when no account of the group uses LeadSquared. */
+  totals?: ChannelSyncTotals;
+  extra?: ReactNode;
+  testId: string;
+}) {
+  const notSent = totals ? totals.leadsOnLsq - totals.sent : 0;
+  const reasons = totals ? NOT_SENT_REASONS.filter(r => totals.notSent[r] > 0) : [];
+  const share = totals && totals.leadsOnLsq > 0 ? Math.round((totals.sent / totals.leadsOnLsq) * 100) : 0;
+  return (
+    <Card data-testid={testId}>
+      <CardContent className="pt-6 space-y-4">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          {icon}
+          <span className="text-sm font-semibold uppercase tracking-wide">{title}</span>
+        </div>
+        <div>
+          <div className="text-3xl font-bold">{leads}</div>
+          <p className="text-[13px] text-muted-foreground">leads</p>
+        </div>
+        {totals && totals.lsqAccounts > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-[15px]">
+                <span className="text-xl font-semibold text-emerald-700" data-testid={`${testId}-sent`}>{totals.sent}</span>{" "}
+                sent to LeadSquared
+              </p>
+              <span className="text-[15px] font-semibold text-emerald-700">{percentOf(totals.sent, totals.leadsOnLsq)}</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-gray-100" aria-hidden="true">
+              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${share}%` }} />
+            </div>
+            {notSent > 0 && (
+              <div className="rounded-lg bg-gray-50 px-3 py-2">
+                <p className="text-[13px] font-medium text-gray-800">{notSent} not sent</p>
+                <ul className="mt-1 space-y-0.5 text-[12.5px] text-gray-600">
+                  {reasons.map(r => (
+                    <li key={r} className="flex justify-between gap-3" data-testid={`${testId}-reason-${r}`}>
+                      <span>{NOT_SENT_LABEL[r]}</span>
+                      <span className="tabular-nums">{totals.notSent[r]}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {totals.noLsqLeads > 0 && (
+              <p className="text-[12.5px] text-muted-foreground">
+                {totals.noLsqLeads} more from accounts without LeadSquared on {title === "WhatsApp" ? "WhatsApp" : "the website"} (not counted in the %).
+              </p>
+            )}
+          </div>
+        )}
+        {extra}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** "9 (60%)" for an account's channel, or "—" when it has no LeadSquared there. */
+function SentCell({ channel }: { channel?: ChannelSync }) {
+  if (!channel || !channel.lsqConnected) {
+    return <td className="text-center p-3 text-muted-foreground" title="No LeadSquared on this channel for this account">—</td>;
+  }
+  return (
+    <td className="text-center p-3 font-medium whitespace-nowrap">
+      {channel.sent} <span className="text-xs font-normal text-muted-foreground">({percentOf(channel.sent, channel.leads)})</span>
+    </td>
   );
 }
