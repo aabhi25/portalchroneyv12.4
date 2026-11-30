@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { format, subDays, subMonths } from "date-fns";
 import { FaWhatsapp } from "react-icons/fa";
+import { ChannelCard } from "@/components/insights/ChannelSyncCard";
+import { percentOf, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 
 const IST_OFFSET_MINUTES = 330;
 
@@ -103,6 +105,8 @@ interface GroupAnalyticsData {
   };
   /** WhatsApp leads in the period (website leads are in leadSources). */
   whatsappLeads?: number;
+  /** Per channel: sent to LeadSquared and why the rest weren't (auto-deleted leads included). */
+  channels?: { website: ChannelSyncTotals; whatsapp: ChannelSyncTotals };
   leadSources: {
     form: number;
     journey: number;
@@ -137,6 +141,8 @@ interface GroupAnalyticsData {
     paid: number;
     organic: number;
     whatsappLeads?: number;
+    website?: ChannelSync;
+    whatsapp?: ChannelSync;
   }[];
 }
 
@@ -280,6 +286,8 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
   const citiesData = data?.topCities;
   const insights = data?.conversationInsights;
   const breakdown = [...(data?.accountBreakdown ?? [])].sort((a, b) => b.conversations - a.conversations);
+  // "Sent to LSQ" columns only when some account of the group uses LeadSquared.
+  const tableLsq = !!data?.channels && data.channels.website.lsqAccounts + data.channels.whatsapp.lsqAccounts > 0;
 
   const convPieData = convBreakdown ? [
     { name: 'Journey', value: convBreakdown.journey, key: 'journey' },
@@ -416,25 +424,27 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
           </div>
         ) : (
           <>
-            {/* Leads: website + WhatsApp */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                { label: 'Total leads', value: allLeads, note: 'Website + WhatsApp', icon: <Users className="w-5 h-5 text-purple-600" />, iconBg: 'bg-purple-100', card: 'bg-gradient-to-br from-purple-50 to-pink-50', valueColor: 'text-purple-700' },
-                { label: 'Website leads', value: funnel?.leadsGenerated ?? 0, note: 'From the website chat', icon: <Globe className="w-5 h-5 text-blue-600" />, iconBg: 'bg-blue-100', card: 'bg-white', valueColor: 'text-gray-900' },
-                { label: 'WhatsApp leads', value: whatsappLeads, note: 'From WhatsApp chats', icon: <FaWhatsapp className="w-5 h-5 text-green-600" />, iconBg: 'bg-green-100', card: 'bg-white', valueColor: 'text-gray-900' },
-              ].map(c => (
-                <Card key={c.label} className={`border-0 shadow-sm ${c.card}`}>
-                  <CardContent className="p-5">
-                    <div className="flex items-center gap-3 mb-3">
-                      <div className={`w-9 h-9 ${c.iconBg} rounded-lg flex items-center justify-center`}>{c.icon}</div>
-                      <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">{c.label}</span>
-                    </div>
-                    <p className={`text-3xl font-bold ${c.valueColor}`}>{c.value}</p>
-                    <p className="text-xs text-gray-400 mt-1">{c.note}</p>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            {/* Leads per channel: how many reached LeadSquared and why the rest didn't. */}
+            {(() => {
+              const ch = data?.channels;
+              const showLsq = !!ch && ch.website.lsqAccounts + ch.whatsapp.lsqAccounts > 0;
+              const showWa = whatsappLeads > 0;
+              const leadsAll = (ch?.website.leads ?? funnel?.leadsGenerated ?? 0) + whatsappLeads;
+              const sentAll = (ch?.website.sent ?? 0) + (ch?.whatsapp.sent ?? 0);
+              const onLsq = (ch?.website.leadsOnLsq ?? 0) + (ch?.whatsapp.leadsOnLsq ?? 0);
+              return (
+                <div className="space-y-3" data-testid="group-analytics-channels">
+                  <p className="text-[15px] text-gray-700">
+                    <span className="font-semibold text-gray-900">All channels:</span> {leadsAll} leads
+                    {showLsq && <> · <span className="font-semibold text-emerald-700">{sentAll} sent to LeadSquared</span> <span className="text-gray-500">({percentOf(sentAll, onLsq)} of leads on accounts with LeadSquared)</span></>}
+                  </p>
+                  <div className={`grid gap-3 ${showWa ? 'lg:grid-cols-2' : 'lg:max-w-xl'}`}>
+                    <ChannelCard title="Website" icon={<Globe className="w-5 h-5" />} leads={ch?.website.leads ?? funnel?.leadsGenerated ?? 0} totals={showLsq ? ch?.website : undefined} testId="group-analytics-website" />
+                    {showWa && <ChannelCard title="WhatsApp" icon={<FaWhatsapp className="w-5 h-5" />} leads={whatsappLeads} totals={showLsq ? ch?.whatsapp : undefined} testId="group-analytics-whatsapp" />}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Section 1: Conversation Funnel */}
             <div>
@@ -473,7 +483,7 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                     <p className="text-3xl font-bold text-gray-900">{funnel?.leadsGenerated ?? 0}</p>
                     <p className="text-xs text-gray-400 mt-1">
                       {funnel && funnel.total > 0
-                        ? `${funnel.conversionRate}% conversion rate`
+                        ? `${funnel.conversionRate}% of chats became leads`
                         : 'Contact info captured'}
                     </p>
                   </CardContent>
@@ -490,7 +500,7 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                       <div className="w-9 h-9 bg-purple-100 rounded-lg flex items-center justify-center">
                         <Percent className="w-5 h-5 text-purple-600" />
                       </div>
-                      <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">Conversion Rate</span>
+                      <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">Chats that became leads</span>
                     </div>
                     <p className="text-3xl font-bold text-purple-700">{funnel?.conversionRate ?? 0}%</p>
                     <div className="mt-2 bg-white/60 rounded-full h-1.5">
@@ -1114,18 +1124,25 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                       <tr>
                         <th rowSpan={2} className="text-left px-4 py-2.5 text-[11px] font-semibold text-gray-500 uppercase tracking-wide bg-gray-50 border-b border-gray-200 border-r-2 border-r-gray-300 sticky left-0 z-10">Account</th>
                         <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-blue-700 uppercase tracking-wide bg-blue-50/60 border-b border-blue-100 border-r-2 border-r-gray-300">Conversations</th>
-                        <th colSpan={5} className="text-center px-2 py-2 text-[11px] font-semibold text-emerald-700 uppercase tracking-wide bg-emerald-50/60 border-b border-emerald-100 border-r-2 border-r-gray-300">Website leads</th>
-                        <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-green-700 uppercase tracking-wide bg-green-50/60 border-b border-green-100">WhatsApp<br/>leads</th>
+                        <th colSpan={tableLsq ? 6 : 5} className="text-center px-2 py-2 text-[11px] font-semibold text-emerald-700 uppercase tracking-wide bg-emerald-50/60 border-b border-emerald-100 border-r-2 border-r-gray-300">Website leads</th>
+                        {tableLsq ? (
+                          <th colSpan={2} className="text-center px-2 py-2 text-[11px] font-semibold text-green-700 uppercase tracking-wide bg-green-50/60 border-b border-green-100">WhatsApp leads</th>
+                        ) : (
+                          <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-green-700 uppercase tracking-wide bg-green-50/60 border-b border-green-100">WhatsApp<br/>leads</th>
+                        )}
                         <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-purple-700 uppercase tracking-wide bg-purple-50/60 border-b border-purple-100 border-r-2 border-r-gray-300">Total<br/>leads</th>
                         <th colSpan={2} className="text-center px-2 py-2 text-[11px] font-semibold text-amber-700 uppercase tracking-wide bg-amber-50/60 border-b border-amber-100 border-r-2 border-r-gray-300">Traffic</th>
-                        <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-purple-600 uppercase tracking-wide bg-purple-50/60 border-b border-purple-100">Conv.<br/>Rate</th>
+                        <th rowSpan={2} className="text-center px-3 py-2.5 text-[11px] font-semibold text-purple-600 uppercase tracking-wide bg-purple-50/60 border-b border-purple-100">Became<br/>leads</th>
                       </tr>
                       <tr className="border-b border-gray-200">
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30">Total</th>
+                        {tableLsq && <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30">Sent to LSQ</th>}
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30">Form</th>
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30">Journey</th>
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30">Chat</th>
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-emerald-600 uppercase tracking-wide bg-emerald-50/30 border-r-2 border-r-gray-300">Discount</th>
+                        {tableLsq && <th className="text-right px-3 py-2 text-[10px] font-medium text-green-600 uppercase tracking-wide bg-green-50/30">Leads</th>}
+                        {tableLsq && <th className="text-right px-3 py-2 text-[10px] font-medium text-green-600 uppercase tracking-wide bg-green-50/30">Sent to LSQ</th>}
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-amber-600 uppercase tracking-wide bg-amber-50/30">Paid</th>
                         <th className="text-right px-3 py-2 text-[10px] font-medium text-amber-600 uppercase tracking-wide bg-amber-50/30 border-r-2 border-r-gray-300">Organic</th>
                       </tr>
@@ -1133,7 +1150,7 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                     <tbody className="divide-y divide-gray-100">
                       {breakdown.length === 0 ? (
                         <tr>
-                          <td colSpan={12} className="text-center py-8 text-gray-400 text-sm">
+                          <td colSpan={tableLsq ? 15 : 12} className="text-center py-8 text-gray-400 text-sm">
                             No data for this period
                           </td>
                         </tr>
@@ -1160,6 +1177,7 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                               </td>
                               <td className="px-3 py-3 text-right tabular-nums text-gray-700 font-medium border-r-2 border-r-gray-300">{row.conversations}</td>
                               <td className="px-3 py-3 text-right tabular-nums font-semibold text-gray-900">{row.leads}</td>
+                              {tableLsq && <SentToLsqCell channel={row.website} />}
                               <td className="px-3 py-3 text-right">
                                 <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs font-medium tabular-nums">{row.form}</span>
                               </td>
@@ -1173,6 +1191,7 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
                                 <span className="px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full text-xs font-medium tabular-nums">{row.discountAvailed}</span>
                               </td>
                               <td className="px-3 py-3 text-right tabular-nums font-medium text-green-700">{row.whatsappLeads ?? 0}</td>
+                              {tableLsq && <SentToLsqCell channel={row.whatsapp} />}
                               <td className="px-3 py-3 text-right tabular-nums font-semibold text-purple-700 border-r-2 border-r-gray-300">{row.leads + (row.whatsappLeads ?? 0)}</td>
                               <td className="px-3 py-3 text-right">
                                 <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full text-xs font-medium tabular-nums">{row.paid}</span>
@@ -1194,5 +1213,15 @@ export default function GroupAnalytics({ embed }: { embed?: { groupId: string; f
         )}
       </div>
     </div>
+  );
+}
+
+/** "9 (60%)", or "—" when the account has no LeadSquared on this channel. */
+function SentToLsqCell({ channel }: { channel?: ChannelSync }) {
+  if (!channel || !channel.lsqConnected) return <td className="px-3 py-3 text-right text-gray-400" title="No LeadSquared on this channel for this account">—</td>;
+  return (
+    <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap font-medium text-emerald-700">
+      {channel.sent} <span className="text-xs font-normal text-gray-400">({percentOf(channel.sent, channel.leads)})</span>
+    </td>
   );
 }

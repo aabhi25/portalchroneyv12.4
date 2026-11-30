@@ -1,6 +1,6 @@
 // Reference: javascript_database blueprint - updated for chat application
 import { leadHasContact } from "./lib/leadContact";
-import { BUCKET_RANK, channelFromBuckets, deletedLeadBucket, sumChannel, type ChannelSync, type ChannelSyncTotals, type SyncBucket } from "@shared/leadSyncBreakdown";
+import { sumChannel, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 import { hasMessageNudgeText, normalizeMessageNudgeItems } from "@shared/messageNudges";
 import { stripProtectedFields } from './lib/safeUpdate';
 import { channelCondition } from './services/chatContext/channelSql';
@@ -194,8 +194,7 @@ import {
   type FacebookFlowSession,
   type InsertFacebookFlowSession,
   type FacebookLeadField,
-  type InsertFacebookLeadField,
-  dataPurgeLog,
+  type InsertFacebookLeadField
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, asc, count, inArray, notInArray, sql, and, or, gte, lte, ilike, isNull } from "drizzle-orm";
@@ -762,26 +761,6 @@ function translateBranchingStepIds(branchingCondition: string | null, stepIdMap:
   } catch {
     return branchingCondition;
   }
-}
-
-/** SQL rank of a LeadSquared status, in BUCKET_RANK order (lower = better). */
-function lsqRankSql(column: ReturnType<typeof sql>) {
-  return sql`CASE ${column}
-    WHEN 'synced' THEN 0
-    WHEN 'pending' THEN 1 WHEN 'waiting' THEN 1 WHEN 'waiting_journey' THEN 1
-    WHEN 'invalid_phone' THEN 2
-    WHEN 'failed' THEN 3 WHEN 'permanently_failed' THEN 3 WHEN 'needs_attention' THEN 3
-    WHEN 'disqualified' THEN 4
-    ELSE 5 END`;
-}
-
-function bucketsFromRanks(rows: { r: number; n: number }[]): Partial<Record<SyncBucket, number>> {
-  const out: Partial<Record<SyncBucket, number>> = {};
-  for (const row of rows) {
-    const bucket = BUCKET_RANK[Number(row.r)] ?? "not_tried";
-    out[bucket] = (out[bucket] ?? 0) + Number(row.n);
-  }
-  return out;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -5647,30 +5626,6 @@ export class DatabaseStorage implements IStorage {
       
       if (!account) continue;
       
-      // Build date filter conditions for leads
-      const leadConditions = [eq(leads.businessAccountId, accountId), leadHasContact];
-      if (dateFrom) {
-        leadConditions.push(gte(leads.createdAt, dateFrom));
-      }
-      if (dateTo) {
-        leadConditions.push(lte(leads.createdAt, dateTo));
-      }
-      
-      // Get unique lead count (by email, or phone if no email)
-      // ...and of those, the ones in LeadSquared (same de-duplication).
-      const leadKey = sql`CASE 
-            WHEN ${leads.email} IS NOT NULL AND ${leads.email} != '' THEN ${leads.email}
-            WHEN ${leads.phone} IS NOT NULL AND ${leads.phone} != '' THEN ${leads.phone}
-            ELSE ${leads.id}::text
-          END`;
-      // Each person's best LeadSquared state (sent beats waiting beats failed …), then counted
-      // per state; the states add up to the de-duplicated lead count.
-      const webRank = lsqRankSql(sql`${leads.leadsquaredSyncStatus}`);
-      const webRanks = await db.execute<{ r: number; n: number }>(sql`
-        SELECT r, count(*)::int AS n FROM (
-          SELECT MIN(${webRank}) AS r FROM ${leads} WHERE ${and(...leadConditions)} GROUP BY ${leadKey}
-        ) per_person GROUP BY r
-      `);
       
       // Build date filter conditions for conversations
       const conversationConditions = [eq(conversations.businessAccountId, accountId)];
@@ -5731,38 +5686,9 @@ export class DatabaseStorage implements IStorage {
       const { getPurgedAnalytics } = await import('./services/dataRetentionService');
       const purged = await getPurgedAnalytics([accountId], dateFrom, dateTo);
 
-      // WhatsApp leads, counted like the account's WhatsApp Insights page: incoming,
-      // not just a message, and (if the account requires PAN + email) qualified.
-      const { isQualificationRequired } = await import('./services/leadQualificationService');
-      const qualifiedOnly = await isQualificationRequired(accountId);
-      const waRanks = await db.execute<{ r: number; n: number }>(sql`
-        SELECT ${lsqRankSql(sql`leadsquared_sync_status`)} AS r, COUNT(*)::int AS n FROM whatsapp_leads
-        WHERE business_account_id = ${accountId}
-          AND direction = 'incoming' AND status != 'message_only'
-          ${qualifiedOnly ? sql`AND qualified_at IS NOT NULL` : sql``}
-          ${dateFrom ? sql`AND received_at >= ${dateFrom}` : sql``}
-          ${dateTo ? sql`AND received_at <= ${dateTo}` : sql``}
-        GROUP BY 1
-      `);
-
-      // Leads removed by auto-delete still count, with the LeadSquared state they had then.
-      const deletedRows = await db.execute<{ t: string; lsq: string | null; synced: boolean; n: number }>(sql`
-        SELECT record_type AS t, lsq_status AS lsq, synced, count(DISTINCT record_id)::int AS n FROM ${dataPurgeLog}
-        WHERE business_account_id = ${accountId} AND record_type IN ('lead', 'whatsapp_lead') AND count_in_analytics = true
-          ${dateFrom ? sql`AND captured_at >= ${dateFrom}` : sql``}
-          ${dateTo ? sql`AND captured_at <= ${dateTo}` : sql``}
-        GROUP BY 1, 2, 3
-      `);
-      const webBuckets = bucketsFromRanks(webRanks.rows);
-      const waBuckets = bucketsFromRanks(waRanks.rows);
-      for (const d of deletedRows.rows) {
-        const target = d.t === 'lead' ? webBuckets : waBuckets;
-        const b = deletedLeadBucket(d.lsq, d.synced === true);
-        target[b] = (target[b] ?? 0) + Number(d.n);
-      }
-      const { whatsappLsqConfigured } = await import('./services/whatsappLeadLsqSync');
-      const website = channelFromBuckets(webBuckets, lsqOn.has(accountId));
-      const whatsapp = channelFromBuckets(waBuckets, await whatsappLsqConfigured(accountId).catch(() => false));
+      // Website + WhatsApp leads, sent to LeadSquared or not and why (deleted leads included).
+      const { accountChannelSync } = await import('./services/leadSyncCounts');
+      const { website, whatsapp } = await accountChannelSync(accountId, dateFrom, dateTo, { websiteLsqOn: lsqOn.has(accountId) });
 
       const accountMetrics = {
         businessAccountId: accountId,

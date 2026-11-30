@@ -13824,6 +13824,29 @@ Return ONLY the refined instruction, nothing else.`
   });
 
   // Group Admin: Get leads for a specific group
+  // Group admin Leads page, top cards: website and WhatsApp leads for the chosen dates and account,
+  // how many reached LeadSquared and why the rest didn't. Leads removed by auto-delete count too
+  // (they are not in the list below the cards, so their number is returned separately).
+  app.get("/api/group-admin/groups/:groupId/leads/summary", requireAuth, requireGroupAdmin, async (req, res) => {
+    try {
+      const { groupId } = req.params;
+      const permissions = await getGroupAdminPermissions(req.user!.id, groupId);
+      if (!permissions) return res.status(403).json({ error: "Access denied to this group" });
+      if (!permissions.canViewLeads) return res.status(403).json({ error: "No permission to view leads" });
+      const allowed = await getGroupAdminAccountIdsForGroup(req.user!.id, groupId);
+      const accountId = req.query.accountId as string | undefined;
+      const accountIds = accountId && accountId !== "all" ? allowed.filter(id => id === accountId) : allowed;
+      const from = req.query.fromDate ? new Date(String(req.query.fromDate)) : undefined;
+      const to = req.query.toDate ? new Date(String(req.query.toDate)) : undefined;
+      const { channelSyncForAccounts, deletedLeadCounts } = await import("./services/leadSyncCounts");
+      const [channels, deleted] = await Promise.all([channelSyncForAccounts(accountIds, from, to), deletedLeadCounts(accountIds, from, to)]);
+      res.json({ website: channels.website, whatsapp: channels.whatsapp, deleted });
+    } catch (error: any) {
+      console.error("[Group Admin] leads summary failed:", error?.message);
+      res.status(500).json({ error: "Failed to load the summary" });
+    }
+  });
+
   app.get("/api/group-admin/groups/:groupId/leads", requireAuth, requireGroupAdmin, async (req, res) => {
     try {
       const { groupId } = req.params;
@@ -15077,11 +15100,18 @@ Return ONLY the refined instruction, nothing else.`
         });
       }
 
-      // WhatsApp leads (shown next to website leads; the conversion rate stays website-only).
-      const { countWhatsappLeadsByAccount } = await import("./services/groupWhatsappChats");
-      const waByAccount = await countWhatsappLeadsByAccount(accountIds, dateFrom, dateTo);
-      for (const row of accountBreakdown as Array<{ accountId: string; whatsappLeads?: number }>) row.whatsappLeads = waByAccount.get(row.accountId) ?? 0;
-      const totalWhatsappLeads = Array.from(waByAccount.values()).reduce((s, n) => s + n, 0);
+      // Website and WhatsApp leads per account: how many reached LeadSquared and why the rest
+      // didn't, auto-deleted leads included (same rule as every Insights screen). WhatsApp
+      // leads are shown next to website leads; "became leads" stays website-only.
+      const { channelSyncForAccounts } = await import("./services/leadSyncCounts");
+      const channels = await channelSyncForAccounts(accountIds, dateFrom, dateTo);
+      for (const row of accountBreakdown as Array<{ accountId: string; whatsappLeads?: number; website?: unknown; whatsapp?: unknown }>) {
+        const c = channels.byAccount.get(row.accountId);
+        row.whatsappLeads = c?.whatsapp.leads ?? 0;
+        row.website = c?.website;
+        row.whatsapp = c?.whatsapp;
+      }
+      const totalWhatsappLeads = channels.whatsapp.leads;
 
       // Compute totals by summing per-account breakdown (matches Lead Analysis dedup logic)
       const totalLeads = accountBreakdown.reduce((s, r) => s + r.leads, 0);
@@ -15211,6 +15241,7 @@ Return ONLY the refined instruction, nothing else.`
         conversationBreakdown: { journey: journeyConvs, form: formConvs, chat: chatConvs, discountAvailed: discountConvs, total: totalConversations },
         leadSources: { form: formLeads, journey: journeyLeads, chat: chatLeads, discountAvailed: discountLeads, total: totalLeads },
         whatsappLeads: totalWhatsappLeads,
+        channels: { website: channels.website, whatsapp: channels.whatsapp },
         trafficSources: { paid: paidLeads, organic: organicLeads, total: totalLeads },
         topCities: { cities: topCities, total: totalCityVisitors },
         conversationInsights: {
@@ -15749,12 +15780,14 @@ Format your response as JSON with this structure:
 
       // Get products count
       const productsList = await storage.getAllProducts(accountId);
-      const { countWhatsappLeadsByAccount } = await import("./services/groupWhatsappChats");
-      const whatsappLeadCount = (await countWhatsappLeadsByAccount([accountId], dateFrom, dateTo)).get(accountId) ?? 0;
+      // Website and WhatsApp leads, sent to LeadSquared or not (auto-deleted leads included).
+      const { accountChannelSync } = await import("./services/leadSyncCounts");
+      const channels = await accountChannelSync(accountId, dateFrom, dateTo);
 
       res.json({
         leads: totalLeads,
-        whatsappLeads: whatsappLeadCount,
+        whatsappLeads: channels.whatsapp.leads,
+        channels: { website: sumChannel([channels.website]), whatsapp: sumChannel([channels.whatsapp]) },
         conversations: totalConversations,
         products: productsList.length,
         conversionRate: totalConversations > 0

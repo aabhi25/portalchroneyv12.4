@@ -33,7 +33,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { useToast } from "@/hooks/use-toast";
-import { Users, MessageSquare, TrendingUp, Building2, Phone, Mail, Download, Search, X, Calendar, ChevronLeft, ChevronRight, ChevronDown, Loader2, BarChart3, Contact, User, Bot, MapPin, ImageIcon, SlidersHorizontal, Sparkles, CheckCircle2, XCircle, MoreVertical, Info, Copy, Eye, FileText, GitBranch, UserCheck, RefreshCw, Upload, Trash2, AlertTriangle, Clock } from "lucide-react";
+import { Globe, Users, MessageSquare, TrendingUp, Building2, Phone, Mail, Download, Search, X, Calendar, ChevronLeft, ChevronRight, ChevronDown, Loader2, BarChart3, Contact, User, Bot, MapPin, ImageIcon, SlidersHorizontal, Sparkles, CheckCircle2, XCircle, MoreVertical, Info, Copy, Eye, FileText, GitBranch, UserCheck, RefreshCw, Upload, Trash2, AlertTriangle, Clock } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -48,6 +48,8 @@ import { LeadDetailsSheet, websiteRowFromLead } from "@/components/leads/LeadDet
 import type { CrmTarget } from "@/components/leads/LeadCrm";
 import type { Lead } from "@shared/schema";
 import { FaWhatsapp } from "react-icons/fa";
+import { ChannelCard } from "@/components/insights/ChannelSyncCard";
+import type { ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 import { GroupWhatsappLeadSheet, GroupWhatsappLeadsList, WhatsappColumnsPicker, visibleWaColumns, whatsappLeadsExcelRows, type GroupWhatsappLead, type WaLeadColumn } from "@/components/leads/GroupWhatsappLeadsList";
 import { useGroupAdminGroupId, useStickyDate, useStickyState } from "@/lib/stickyState";
 import { GroupWhatsappChatList, GroupWhatsappChatThread, useGroupWhatsappChats, type GroupWhatsappChat } from "@/components/conversations/GroupWhatsappChats";
@@ -569,16 +571,25 @@ export default function GroupAdminDashboard() {
   const allLeads = useMemo(() => leadsInfiniteData?.pages.flatMap(p => p.leads) || [], [leadsInfiniteData]);
   const leadsTotal = leadsInfiniteData?.pages[0]?.total || 0;
   const leadsUniqueLeads = leadsInfiniteData?.pages[0]?.uniqueLeads ?? null;
-  // Summary cards: website + WhatsApp leads for these filters, and how many are in LeadSquared.
-  const leadSummary = useMemo(() => {
-    const web = leadsInfiniteData?.pages[0];
-    const wa = whatsappLeadsQuery.data?.pages[0];
-    if (!web && !wa) return null;
-    const total = (web?.total ?? 0) + (wa?.total ?? 0);
-    const synced = (web?.syncedToLeadsquared ?? 0) + (wa?.syncedToLeadsquared ?? 0);
-    const usesLsq = (web?.leadsquaredAccounts ?? 0) + (wa?.leadsquaredAccounts ?? 0) > 0;
-    return { total, synced, usesLsq, web: web?.total ?? 0, wa: wa?.total ?? 0 };
-  }, [leadsInfiniteData, whatsappLeadsQuery.data]);
+  // Top cards: website and WhatsApp leads for the chosen dates and account (search doesn't narrow
+  // them), how many reached LeadSquared and why the rest didn't. Includes auto-deleted leads.
+  const leadsSummaryParams = useMemo(() => {
+    const params = new URLSearchParams();
+    const { from, to } = getDateRange(leadsDatePreset, leadsFromDate, leadsToDate);
+    if (from) params.append('fromDate', from.toISOString());
+    if (to) params.append('toDate', to.toISOString());
+    if (leadsAccountFilter && leadsAccountFilter !== 'all') params.append('accountId', leadsAccountFilter);
+    return params.toString();
+  }, [leadsDatePreset, leadsFromDate, leadsToDate, leadsAccountFilter]);
+  const { data: leadSummary } = useQuery<{ website: ChannelSyncTotals; whatsapp: ChannelSyncTotals; deleted: { website: number; whatsapp: number } }>({
+    queryKey: ["/api/group-admin/groups", selectedGroupId, "leads", "summary", leadsSummaryParams],
+    queryFn: async () => {
+      const res = await fetch(`/api/group-admin/groups/${selectedGroupId}/leads/summary?${leadsSummaryParams}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load the summary");
+      return res.json();
+    },
+    enabled: !!selectedGroupId && !!selectedGroup?.canViewLeads,
+  });
 
   // Columns of the Leads table: chosen for the whole group (any admin who can view leads).
   const leadColumnsQueryKey = ["/api/group-admin/groups", selectedGroupId, "leads", "table-columns"];
@@ -1291,24 +1302,27 @@ export default function GroupAdminDashboard() {
                 </div>
               </div>
 
-              {leadSummary && (
-                <div className={`grid gap-3 px-6 pt-4 bg-white ${leadSummary.usesLsq ? 'sm:grid-cols-2' : 'sm:max-w-sm'}`} data-testid="group-leads-summary">
-                  <div className="rounded-xl border border-gray-200 px-4 py-3">
-                    <p className="text-[13px] text-gray-500">Total leads <span className="text-gray-400">· {DATE_PRESET_LABEL[leadsDatePreset]}</span></p>
-                    <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900" data-testid="group-summary-total">{leadSummary.total.toLocaleString()}</p>
-                    <p className="text-xs text-gray-400">{leadSummary.web.toLocaleString()} website · {leadSummary.wa.toLocaleString()} WhatsApp</p>
-                  </div>
-                  {leadSummary.usesLsq && (
-                    <div className="rounded-xl border border-gray-200 px-4 py-3">
-                      <p className="text-[13px] text-gray-500">Synced to LeadSquared <span className="text-gray-400">· {DATE_PRESET_LABEL[leadsDatePreset]}</span></p>
-                      <p className="mt-1 flex items-baseline gap-2">
-                        <span className="text-2xl font-semibold tabular-nums text-emerald-700" data-testid="group-summary-synced">{leadSummary.synced.toLocaleString()}</span>
-                        <span className="text-[13px] text-gray-500">{leadSummary.total > 0 ? `${Math.round((leadSummary.synced / leadSummary.total) * 100)}% of ${leadSummary.total.toLocaleString()} leads` : 'of 0 leads'}</span>
-                      </p>
+              {leadSummary && (() => {
+                const usesLsq = leadSummary.website.lsqAccounts + leadSummary.whatsapp.lsqAccounts > 0;
+                const showWa = leadSummary.whatsapp.leads > 0 || whatsappLeadsTotal > 0;
+                const removed = leadSummary.deleted.website + leadSummary.deleted.whatsapp;
+                return (
+                  <div className="space-y-2 px-6 pt-4 bg-white" data-testid="group-leads-summary">
+                    <p className="text-[13px] text-gray-500">{DATE_PRESET_LABEL[leadsDatePreset]}{leadsAccountFilter && leadsAccountFilter !== 'all' ? ' · one account' : ' · all accounts'}</p>
+                    <div className={`grid gap-3 ${showWa ? 'lg:grid-cols-2' : 'lg:max-w-xl'}`}>
+                      <ChannelCard title="Website" icon={<Globe className="w-5 h-5" />} leads={leadSummary.website.leads} totals={usesLsq ? leadSummary.website : undefined} testId="group-summary-website" />
+                      {showWa && (
+                        <ChannelCard title="WhatsApp" icon={<FaWhatsapp className="w-5 h-5" />} leads={leadSummary.whatsapp.leads} totals={usesLsq ? leadSummary.whatsapp : undefined} testId="group-summary-whatsapp" />
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                    {removed > 0 && (
+                      <p className="text-xs text-gray-500" data-testid="group-summary-removed">
+                        Includes {removed.toLocaleString()} {removed === 1 ? 'lead' : 'leads'} removed by auto-delete, which aren't in the list below.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="px-6 pt-3 border-b border-gray-100 bg-white">
                 <div className="flex items-center gap-1" role="tablist" aria-label="Lead source">

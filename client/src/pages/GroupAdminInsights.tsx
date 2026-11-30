@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import { format, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, subMonths, formatDistanceToNow } from "date-fns";
 import { countryLabel, pageVisitsOf } from "@/lib/visitorStats";
 import { FaWhatsapp } from "react-icons/fa";
+import { ChannelCard } from "@/components/insights/ChannelSyncCard";
+import type { ChannelSyncTotals } from "@shared/leadSyncBreakdown";
 
 type DatePreset = 'all' | 'today' | 'yesterday' | 'last7' | 'currentMonth' | 'lastMonth' | 'custom';
 
@@ -95,6 +97,8 @@ interface ConversationCategory {
 interface AccountStats {
   leads: number;
   whatsappLeads?: number;
+  /** Per channel: sent to LeadSquared and why the rest weren't (auto-deleted leads included). */
+  channels?: { website: ChannelSyncTotals; whatsapp: ChannelSyncTotals };
   conversations: number;
   products: number;
   conversionRate: string;
@@ -561,29 +565,32 @@ export default function GroupAdminInsights({ embed }: { embed?: { groupId: strin
               </CardContent>
             </Card>
 
-            {/* Stats Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-              {[
-                { label: 'Total leads', note: 'Website + WhatsApp', value: (accountStats?.leads || 0) + (accountStats?.whatsappLeads || 0), icon: <Users className="w-5 h-5 text-purple-600" />, bg: 'bg-purple-50' },
-                { label: 'Website leads', value: accountStats?.leads || 0, icon: <Globe className="w-5 h-5 text-blue-600" />, bg: 'bg-blue-50' },
-                { label: 'WhatsApp leads', value: accountStats?.whatsappLeads || 0, icon: <FaWhatsapp className="w-5 h-5 text-green-600" />, bg: 'bg-green-50' },
-                { label: 'Conversations', note: 'Website chats', value: accountStats?.conversations || 0, icon: <MessageSquare className="w-5 h-5 text-indigo-600" />, bg: 'bg-indigo-50' },
-                { label: 'Conversion rate', note: 'Website leads ÷ chats', value: `${accountStats?.conversionRate || 0}%`, icon: <TrendingUp className="w-5 h-5 text-emerald-600" />, bg: 'bg-emerald-50' },
-              ].map(c => (
-                <Card key={c.label}>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-2 ${c.bg} rounded-lg`}>{c.icon}</div>
-                      <div className="min-w-0">
-                        <p className="text-2xl font-bold">{isStatsLoading ? '-' : c.value}</p>
-                        <p className="text-sm text-gray-500">{c.label}</p>
-                        {c.note && <p className="text-[11px] text-gray-400 truncate">{c.note}</p>}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            {/* Leads per channel: how many reached LeadSquared and why the rest didn't. */}
+            {(() => {
+              const ch = accountStats?.channels;
+              const showLsq = !!ch && ch.website.lsqAccounts + ch.whatsapp.lsqAccounts > 0;
+              const waLeads = accountStats?.whatsappLeads || 0;
+              return (
+                <div className={`grid gap-4 mb-4 ${waLeads > 0 ? 'lg:grid-cols-2' : 'lg:max-w-xl'}`} data-testid="account-insights-channels">
+                  <ChannelCard
+                    title="Website"
+                    icon={<Globe className="w-5 h-5" />}
+                    leads={isStatsLoading ? 0 : (ch?.website.leads ?? accountStats?.leads ?? 0)}
+                    totals={showLsq ? ch?.website : undefined}
+                    extra={
+                      <p className="text-[13px] text-muted-foreground">
+                        <MessageSquare className="mr-1 inline h-4 w-4 -translate-y-px" />
+                        {accountStats?.conversations || 0} chats · {accountStats?.conversionRate || 0}% became leads
+                      </p>
+                    }
+                    testId="account-insights-website"
+                  />
+                  {waLeads > 0 && (
+                    <ChannelCard title="WhatsApp" icon={<FaWhatsapp className="w-5 h-5" />} leads={waLeads} totals={showLsq ? ch?.whatsapp : undefined} testId="account-insights-whatsapp" />
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Visitor Insights */}
             <Card className="mb-4">
