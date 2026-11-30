@@ -575,7 +575,9 @@ export async function getPurgedAnalytics(accountIds: string[], from?: Date, to?:
       else empty.leads.chat += r.n;
       if (r.isDiscount) empty.leads.discount += r.n;
       if (r.isPaid) empty.leads.paid += r.n; else empty.leads.organic += r.n;
-    } else {
+    } else if (r.recordType === 'conversation') {
+      // Website chats only: deleted WhatsApp leads and chats (whatsapp_lead / whatsapp_chat) are
+      // counted on the WhatsApp side (server/services/leadSyncCounts.ts), not as website chats.
       empty.conversations.total += r.n;
       acc.conversations += r.n;
       if (r.source === 'form') empty.conversations.form += r.n;
