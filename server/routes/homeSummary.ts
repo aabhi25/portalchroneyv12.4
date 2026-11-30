@@ -71,12 +71,18 @@ router.get("/api/home/summary", requireAuth, requireBusinessAccount, async (req,
 
     // Website chats / leads auto-deleted after sync still count (same as Insights and Group Analytics).
     const purged = await getPurgedAnalytics([accountId], since);
+    // So do WhatsApp people auto-deleted: one deletion record per person ("with_lead" when they were a lead).
+    const [waGone] = (await db.execute<{ people: number; leads: number }>(sql`
+      SELECT count(DISTINCT record_id)::int AS people, count(DISTINCT record_id) FILTER (WHERE reason = 'with_lead')::int AS leads
+      FROM data_purge_log
+      WHERE business_account_id = ${accountId} AND record_type = 'whatsapp_chat' AND count_in_analytics = true AND captured_at >= ${s}
+    `)).rows;
 
     res.json({
       since: s,
       agents: {
         website: { people: webPeople + purged.conversations.total, leads: webLeads + purged.leads.total },
-        whatsapp: { people: waPeople, leads: waLeads },
+        whatsapp: { people: waPeople + Number(waGone?.people ?? 0), leads: waLeads + Number(waGone?.leads ?? 0) },
         instagram: { people: igPeople, leads: igLeads },
         facebook: { people: fbPeople, leads: fbLeads },
         calls: { calls: callsMade, answered: callsAnswered },

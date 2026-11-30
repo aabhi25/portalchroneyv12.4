@@ -14884,7 +14884,12 @@ Return ONLY the refined instruction, nothing else.`
         ? Math.round((leadsTotal / totalConversations) * 1000) / 10
         : 0;
 
+      // Website leads and how many reached LeadSquared (same rules as every Insights screen).
+      const { accountChannelSync } = await import('./services/leadSyncCounts');
+      const { website: leadSync } = await accountChannelSync(businessAccountId, dateFrom, dateTo);
+
       res.json({
+        leadSync,
         conversationFunnel: { total: totalConversations, leadsGenerated: leadsTotal, conversionRate },
         conversationBreakdown: { journey: journeyConvs, form: formConvs, chat: chatConvs, discountAvailed: discountConvs, total: totalConversations },
         leadSources: { form: formLeads + purged.leads.form, journey: journeyLeads + purged.leads.journey, chat: chatLeads + purged.leads.chat, discountAvailed: discountLeads + purged.leads.discount, total: leadsTotal },
@@ -33165,6 +33170,15 @@ Return ONLY a valid JSON object in this format:
       `);
       const docTypes: any[] = docTypesRows.rows || docTypesRows;
 
+      // Leads removed by auto-delete still count, and how many reached LeadSquared
+      // (server/services/leadSyncCounts.ts, the same rules as every Insights screen).
+      const { accountChannelSync, deletedLeadCounts } = await import("./services/leadSyncCounts");
+      const syncTo = endDate ? new Date(endDate.getTime() - 1) : undefined;
+      const [{ whatsapp: leadSync }, deleted] = await Promise.all([
+        accountChannelSync(businessAccountId, startDate ?? undefined, syncTo),
+        deletedLeadCounts([businessAccountId], startDate ?? undefined, syncTo),
+      ]);
+
       const totalSessions = Number(sessionsResult?.total || 0);
       const completedSessions = Number(sessionsResult?.completed || 0);
       const completionRate = totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0;
@@ -33177,8 +33191,10 @@ Return ONLY a valid JSON object in this format:
           dropped: Number(sessionsResult?.dropped || 0),
           completionRate,
         },
+        leadSync,
         leads: {
-          qualified: Number(leadsResult?.qualified_leads || 0),
+          qualified: Number(leadsResult?.qualified_leads || 0) + deleted.whatsapp,
+          deleted: deleted.whatsapp,
           totalIncoming: Number(leadsResult?.total_incoming || 0),
           totalOutgoing: Number(leadsResult?.total_outgoing || 0),
           uniqueSenders: Number(leadsResult?.unique_senders || 0),

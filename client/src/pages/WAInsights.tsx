@@ -7,8 +7,12 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import type { MeResponseDto } from "@shared/dto";
+import { ChannelCard } from "@/components/insights/ChannelSyncCard";
+import { sumChannel, type ChannelSync } from "@shared/leadSyncBreakdown";
 
 interface InsightsData {
+  /** WhatsApp leads and how many reached LeadSquared (server/services/leadSyncCounts.ts). */
+  leadSync?: ChannelSync;
   sessions: {
     total: number;
     completed: number;
@@ -17,7 +21,10 @@ interface InsightsData {
     completionRate: number;
   };
   leads: {
+    /** Leads, those removed by auto-delete included. */
     qualified: number;
+    /** Of those, removed by auto-delete. */
+    deleted?: number;
     totalIncoming: number;
     totalOutgoing: number;
     uniqueSenders: number;
@@ -177,7 +184,9 @@ export default function WAInsights() {
               <div>
                 <p className="text-sm font-medium text-gray-500">Qualified Leads</p>
                 <p className="text-3xl font-bold text-gray-900 mt-1">{stats.leads.qualified}</p>
-                <p className="text-xs text-gray-400 mt-1">{stats.leads.uniqueSenders} unique senders</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {stats?.leads.deleted ? `Includes ${stats.leads.deleted} removed by auto-delete` : `${stats?.leads.uniqueSenders ?? 0} unique senders`}
+                </p>
               </div>
               <div className="w-12 h-12 bg-green-50 rounded-xl flex items-center justify-center">
                 <Users className="w-6 h-6 text-green-500" />
@@ -216,6 +225,19 @@ export default function WAInsights() {
           </CardContent>
         </Card>
       </div>
+
+      {/* WhatsApp leads sent to LeadSquared: only when LeadSquared is connected for WhatsApp */}
+      {stats?.leadSync?.lsqConnected && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <ChannelCard
+            title="WhatsApp leads → LeadSquared"
+            icon={<MessageCircle className="h-4 w-4" />}
+            leads={stats.leadSync.leads}
+            totals={sumChannel([stats.leadSync])}
+            testId="card-whatsapp-lsq"
+          />
+        </div>
+      )}
 
       {/* Second Row - Message Activity */}
       <Card>

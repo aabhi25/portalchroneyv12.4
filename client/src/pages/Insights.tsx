@@ -12,6 +12,8 @@ import { useState, useMemo } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import WebsiteNavTabs from "@/components/WebsiteNavTabs";
+import { ChannelCard } from "@/components/insights/ChannelSyncCard";
+import { sumChannel, type ChannelSync } from "@shared/leadSyncBreakdown";
 import {
   PieChart, Pie, Cell, Tooltip, ResponsiveContainer
 } from "recharts";
@@ -86,6 +88,8 @@ interface RelevanceSummary {
 }
 
 interface AccountAnalyticsData {
+  /** Website leads and how many reached LeadSquared (server/services/leadSyncCounts.ts). */
+  leadSync?: ChannelSync;
   conversationFunnel: { total: number; leadsGenerated: number; conversionRate: number };
   conversationBreakdown: { journey: number; form: number; chat: number; discountAvailed: number; total: number };
   leadSources: { form: number; journey: number; chat: number; discountAvailed: number; total: number };
@@ -374,10 +378,10 @@ export default function Insights() {
       bgColor: "bg-green-50",
     },
     {
-      title: "Conversion Rate",
+      title: "Chats that became leads",
       value: `${conversionRate}%`,
       icon: TrendingUp,
-      description: "Leads per conversation",
+      description: "Leads ÷ chats",
       color: "text-orange-600",
       bgColor: "bg-orange-50",
     },
@@ -619,7 +623,7 @@ export default function Insights() {
                 <p className="text-3xl font-bold text-gray-900">{accountAnalytics.conversationFunnel.leadsGenerated}</p>
                 <p className="text-xs text-gray-400 mt-1">
                   {accountAnalytics.conversationFunnel.total > 0
-                    ? `${accountAnalytics.conversationFunnel.conversionRate}% conversion rate`
+                    ? `${accountAnalytics.conversationFunnel.conversionRate}% of chats became leads`
                     : 'Contact info captured'}
                 </p>
               </CardContent>
@@ -635,7 +639,7 @@ export default function Insights() {
                   <div className="w-9 h-9 bg-purple-100 rounded-lg flex items-center justify-center">
                     <Percent className="w-5 h-5 text-purple-600" />
                   </div>
-                  <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">Conversion Rate</span>
+                  <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">Chats that became leads</span>
                 </div>
                 <p className="text-3xl font-bold text-purple-700">{accountAnalytics.conversationFunnel.conversionRate}%</p>
                 <div className="mt-2 bg-white/60 rounded-full h-1.5">
@@ -646,6 +650,25 @@ export default function Insights() {
                 </div>
               </CardContent>
             </Card>
+          </div>
+        </div>
+      )}
+
+      {/* Website leads sent to LeadSquared: only when LeadSquared is connected for the website */}
+      {accountAnalytics?.leadSync?.lsqConnected && (
+        <div className="mb-3">
+          <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wider mb-3 flex items-center gap-2">
+            <RefreshCw className="w-4 h-4 text-emerald-600" />
+            LeadSquared
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <ChannelCard
+              title="Website leads → LeadSquared"
+              icon={<Globe className="h-4 w-4" />}
+              leads={accountAnalytics.leadSync.leads}
+              totals={sumChannel([accountAnalytics.leadSync])}
+              testId="card-website-lsq"
+            />
           </div>
         </div>
       )}
