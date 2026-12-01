@@ -98,6 +98,8 @@ interface DocTypeState {
   // Required fields a page showed but that couldn't be read reliably (e.g. an
   // Aadhaar number that failed its checksum). Drives a precise "re-send" prompt.
   unreadableFields?: string[];
+  // Required fields still missing after the last photo (set when the document is not complete).
+  missingFields?: string[];
 }
 
 interface DocumentState {
@@ -126,6 +128,15 @@ export function isRestartRequest(message: string): boolean {
     'naya\\s+(?:form\\s+)?(?:bharo|bharna|shuru)',
   ].join('|');
   return new RegExp(`^${prefix}(?:${core})${suffix}$`).test(text);
+}
+
+/** "Male" / "Female" from a typed or tapped answer (English or Hindi, button ids too); null otherwise. */
+export function parseGenderAnswer(message: string): 'Male' | 'Female' | null {
+  const t = String(message || '').trim().toLowerCase().replace(/[^a-z\u0900-\u097f]+/g, ' ').trim();
+  if (!t) return null;
+  if (/^(gender )?(female|f|woman|lady|mahila|महिला|स्त्री)$/.test(t)) return 'Female';
+  if (/^(gender )?(male|m|man|purush|पुरुष)$/.test(t)) return 'Male';
+  return null;
 }
 
 /**
@@ -2944,6 +2955,12 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       };
     }
 
+    // ── Gender typed or tapped when the Aadhaar front wasn't read (before the AI intent check) ──
+    if (currentStep.type === "upload") {
+      const genderResult = await this.tryGenderAnswer(session, activeFlow.id, currentStep, collectedData, message);
+      if (genderResult) return genderResult;
+    }
+
     // ── PAN typed after an unreadable PAN photo (before the AI intent check, which could
     // mistake "ABCDE1234F" for "update my PAN field") ──
     if (!isInteractive && currentStep.type === "upload") {
@@ -4067,6 +4084,46 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     return null;
   }
 
+  /**
+   * An Aadhaar whose number and address were read but whose gender — required for this account
+   * (a lender's LOS refuses an applicant without one) — is still missing: the front wasn't sent
+   * or couldn't be read. The customer may send the front or just tell us.
+   */
+  private aadhaarNeedsGender(normalizedDocType: string, dState: { status?: string; pages?: any[]; mergedData?: Record<string, any>; missingFields?: string[] } | undefined): boolean {
+    if (normalizedDocType !== 'aadhaar' || !dState || dState.status !== 'processing') return false;
+    if (!dState.pages || dState.pages.length < 1) return false;
+    const merged = dState.mergedData || {};
+    const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
+    return !!dState.missingFields?.includes('gender') && !has(merged.gender) && has(merged.aadhaar_number) && has(merged.address);
+  }
+
+  /**
+   * At an upload step whose Aadhaar is only missing the gender: "Male" / "Female" (typed or
+   * tapped) completes the Aadhaar through the normal document path (confirmation, lead fields,
+   * next step). Returns null when the message isn't for this.
+   */
+  private async tryGenderAnswer(session: any, flowId: string, currentStep: any, collectedData: Record<string, any>, message: string): Promise<ProcessResult | null> {
+    const documentTypes: any[] = (currentStep.options as FlowStepOptions | null)?.documentTypes || [];
+    for (const cfg of documentTypes) {
+      const norm = String(cfg.docType || '').toLowerCase().replace(/_card$/, '');
+      const docState = collectedData._documentState?.[norm] as DocTypeState | undefined;
+      if (!this.aadhaarNeedsGender(norm, docState)) continue;
+      const gender = parseGenderAnswer(message);
+      if (!gender) return null;
+      const lastPage = docState!.pages[docState!.pages.length - 1];
+      console.log(`[WhatsApp Flow] Gender given by the customer for ${norm} (front not read) — completing the document`);
+      return this.handleDocumentResult(session, flowId, {
+        documentType: cfg.docType,
+        confidence: 0.99,
+        isValid: true,
+        extractedData: { gender },
+        validationNotes: 'Gender given by the customer',
+        _extractionTier: 'typed',
+      }, collectedData, lastPage?.sourceMediaUrl);
+    }
+    return null;
+  }
+
   private getDocTypeState(collectedData: Record<string, any>, docType: string): DocTypeState {
     const state = this.getDocumentState(collectedData);
     const normalizedType = docType.toLowerCase().replace(/_card$/, '');
@@ -4097,6 +4154,10 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     const unreadable = (dState as { unreadableFields?: string[] }).unreadableFields || [];
     if (normalizedDocType === 'aadhaar') {
       if (!merged.aadhaar_number && unreadable.includes('aadhaar_number')) {
+        // No back yet: the back prints the same number, so it is the easiest next photo.
+        if (!merged.address) {
+          return `I couldn't read the Aadhaar number on this photo clearly. Please send the *back* of your ${label} (the address side — the number is printed there too), or a sharper photo of the front.`;
+        }
         return `I couldn't read your Aadhaar number with certainty. Please send a sharper photo of the *front* of your ${label} (the side with your photo) — flat, well-lit, no glare.`;
       }
       if (merged.aadhaar_number && !merged.address) {
@@ -4104,6 +4165,9 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       }
       if (!merged.aadhaar_number && merged.address) {
         return `Please upload the *front* of your ${label} so we can capture your name and Aadhaar number.`;
+      }
+      if (this.aadhaarNeedsGender(normalizedDocType, dState)) {
+        return `Please send the *front* of your ${label} (the side with your photo) so we can read your gender — or simply reply *Male* or *Female*.`;
       }
       if (merged.aadhaar_number && merged.address && !merged.full_name) {
         return `Please upload the *front* of your ${label} (the side with your photo) so we can capture your name.`;
@@ -4123,7 +4187,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     return docState.status === 'complete' || docState.status === 'duplicate';
   }
 
-  private async isDocTypeComplete(mergedData: Record<string, any>, docType: string, businessAccountId: string, pagesCount?: number): Promise<boolean> {
+  private async isDocTypeComplete(mergedData: Record<string, any>, docType: string, businessAccountId: string, pagesCount?: number, out?: { missing: string[] }): Promise<boolean> {
     const raw = String(docType || '');
     const t = raw.toLowerCase().replace(/_card$/, '');
     const tWithCard = t ? `${t}_card` : '';
@@ -4170,6 +4234,11 @@ Return only JSON: {"optionId":"one configured id" | null}`,
           }
           return true;
         });
+        if (out) {
+          out.missing = requiredFields
+            .filter((f: { key: string }) => { const v = mergedData[f.key]; return v === null || v === undefined || v === ''; })
+            .map((f: { key: string }) => f.key);
+        }
         console.log(`[WhatsApp Flow] isDocTypeComplete (${docType}) [config:${config.key}]: ${requiredFields.length} required field(s) → ${allValid}${allValid ? '' : ` — failures: ${failures.join('; ')}`}`);
         return allValid;
       }
@@ -7195,17 +7264,19 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     // PR1+PR2: Final-tier validation failure → ask for re-upload immediately.
     // If the strict gpt-4o tier still couldn't read required fields cleanly, there's nothing left
     // to try — discard this page and prompt the user for a sharper re-upload.
-    // If the page still gave us other required fields (e.g. an Aadhaar back side with a
-    // readable address but a misread number), keep the page and ask only for what is
-    // missing. Reject outright only when the page contributes nothing new.
+    // If the page still gave us other details (e.g. an Aadhaar back side with a readable
+    // address but a misread number, or a front whose number failed but whose gender was
+    // read), keep the page and ask only for what is missing. Any configured field counts,
+    // required or not: an optional field can still be one the CRM needs (Caprion's LOS
+    // refuses an applicant without a gender). Reject outright only when the page gives nothing.
     const finalFailures = (result._validationFailures || []).filter((f: { reason: string }) => f.reason === 'format');
     const isPresent = (v: any) => v !== null && v !== undefined && String(v).trim() !== '';
     let newlyUnreadable: string[] = [];
     if (finalFailures.length > 0 && result._extractionTier === 'vision-strict-gpt4o') {
       const docLabel = docTypeConfig?.name || normalizedMatchedType.replace(/_/g, ' ');
       const failedKeys = new Set<string>(finalFailures.map((f: { field: string }) => f.field));
-      const contributes = (docTypeConfig?.extractionFields || []).some((f: { key: string; required?: boolean }) =>
-        f.required && !failedKeys.has(f.key) && isPresent(result.extractedData?.[f.key]));
+      const contributes = (docTypeConfig?.extractionFields || []).some((f: { key: string }) =>
+        !failedKeys.has(f.key) && isPresent(result.extractedData?.[f.key]));
       newlyUnreadable = Array.from(failedKeys).filter(k => !isPresent(docTypeState.mergedData?.[k]));
 
       if (!contributes && newlyUnreadable.length > 0) {
@@ -7226,12 +7297,19 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       }
     }
 
-    docTypeState.pages.push({
-      side: result.side || 'front',
-      extractedData: result.extractedData || {},
-      confidence: result.confidence,
-      sourceMediaUrl,
-    });
+    const lastPage = docTypeState.pages[docTypeState.pages.length - 1];
+    if (result._extractionTier === 'typed' && lastPage) {
+      // A typed answer (PAN number, gender) is not another photo: add it to the last photo's
+      // details so the photo isn't listed twice.
+      lastPage.extractedData = { ...(lastPage.extractedData || {}), ...(result.extractedData || {}) };
+    } else {
+      docTypeState.pages.push({
+        side: result.side || 'front',
+        extractedData: result.extractedData || {},
+        confidence: result.confidence,
+        sourceMediaUrl,
+      });
+    }
     console.log(`[WhatsApp Flow] Page ${docTypeState.pages.length} extracted for ${normalizedMatchedType} (side: ${result.side || 'unknown'}, tier: ${result._extractionTier || 'legacy'}, fields: ${Object.keys(result.extractedData || {}).length})`);
     {
       const newData = result.extractedData || {};
@@ -7246,8 +7324,10 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         .filter(k => !isPresent(merged[k]));
     }
 
-    if (await this.isDocTypeComplete(docTypeState.mergedData, normalizedMatchedType, businessAccountId, docTypeState.pages.length)) {
+    const completeness = { missing: [] as string[] };
+    if (await this.isDocTypeComplete(docTypeState.mergedData, normalizedMatchedType, businessAccountId, docTypeState.pages.length, completeness)) {
       docTypeState.status = 'complete';
+      delete docTypeState.missingFields;
       console.log(`[WhatsApp Flow] Document ${normalizedMatchedType} marked complete (fields present)`);
       this.syncDocStateToCollectedDocs(collectedData, normalizedMatchedType, sourceMediaUrl);
 
@@ -7314,6 +7394,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       }
     } else {
       docTypeState.status = 'processing';
+      docTypeState.missingFields = completeness.missing;
       console.log(`[WhatsApp Flow] Document ${normalizedMatchedType} still processing (missing key fields)`);
     }
 
@@ -7497,6 +7578,22 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         }
       } else {
         promptLine = `*Please also upload: ${missingLabels.join(", ")}.*`;
+      }
+
+      if (this.aadhaarNeedsGender(normalizedMatchedType, docTypeState)) {
+        return {
+          handled: true,
+          response: {
+            type: "buttons",
+            text: `${receivedBlock}${promptLine}`,
+            buttons: [
+              { id: "gender_male", title: "Male" },
+              { id: "gender_female", title: "Female" },
+            ],
+          },
+          collectedData,
+          sessionId: session.id,
+        };
       }
 
       return {

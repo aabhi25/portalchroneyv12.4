@@ -35,6 +35,17 @@ export const SCENARIOS: Record<string, { cls?: string; mini: Answer; gpt4o?: Ans
     mini: { data: { aadhaar_number: MISREAD, full_name: 'Asha Verma', address: null, dob: '01/02/1990', gender: 'Female', father_name: null }, confidence: 0.92, side: 'front' },
     gpt4o: { data: { aadhaar_number: VALID, full_name: 'Asha Verma', address: null, dob: '01/02/1990', gender: 'Female', father_name: null }, confidence: 0.97, side: 'front' },
   },
+  // A front whose number fails the checksum on the quick read; the strong model then reads only
+  // the gender (the Caprion WA case of 29 Nov 2026).
+  front_checksum_gender: {
+    mini: { data: { aadhaar_number: MISREAD, address: null, gender: 'MALE', pincode: null, city: null, state: null }, confidence: 0.98, side: 'front' },
+    gpt4o: { data: { aadhaar_number: null, address: null, gender: 'MALE', pincode: null, city: null, state: null }, confidence: 0.6, side: 'front', notes: `Number ${MISREAD.slice(0, 4)} ${MISREAD.slice(4, 8)} ${MISREAD.slice(8)} not fully legible` },
+  },
+  // A front whose number fails the checksum and gives nothing else.
+  front_checksum_nothing: {
+    mini: { data: { aadhaar_number: MISREAD, address: null, gender: null, pincode: null, city: null, state: null }, confidence: 0.9, side: 'front' },
+    gpt4o: { data: { aadhaar_number: null, address: null, gender: null, pincode: null, city: null, state: null }, confidence: 0.3, side: 'front' },
+  },
   front_side: {
     mini: { data: { aadhaar_number: VALID, full_name: 'Asha Verma', address: null, dob: '01/02/1990', gender: 'Female', father_name: null }, confidence: 0.95, side: 'front' },
   },
@@ -66,6 +77,9 @@ export const SCENARIOS: Record<string, { cls?: string; mini: Answer; gpt4o?: Ans
     byDoc: { pan: { data: { pan_number: 'APRPC5I24K', full_name: 'PRINCE CHAKRABORTY', dob: '14/06/1989', father_name: null }, confidence: 0.9, side: 'front' } },
   },
 };
+
+/** The escalation model: called "gpt-4o" in the code, answered by its replacement after the model move. */
+export const isStrongModel = (model: string) => model === 'gpt-4o' || /terra/.test(model || '');
 
 export interface Call { kind: 'classify' | 'strict'; model: string; scenario: string; detail?: string; system: string; user: string }
 export const calls: Call[] = [];
@@ -99,7 +113,7 @@ export function startFakeOpenAI(): Promise<{ baseUrl: string; close: () => void 
         content = JSON.stringify({ docType: sc?.cls ?? 'aadhaar', confidence: 0.95, validationNotes: sc?.cls === 'unknown' ? 'appears to be a selfie' : null });
       } else {
         const docKey = /extraction specialist for PAN/i.test(system) ? 'pan' : /extraction specialist for Aadhaar/i.test(system) ? 'aadhaar' : '';
-        const a = (sc.byDoc && sc.byDoc[docKey]) || (body.model === 'gpt-4o' ? (sc.gpt4o || sc.mini) : sc.mini);
+        const a = (sc.byDoc && sc.byDoc[docKey]) || (isStrongModel(body.model) ? (sc.gpt4o || sc.mini) : sc.mini);
         const delay = (a.delayMs || 0) + fakeTiming.extractionDelayMs;
         if (delay) await new Promise(r => setTimeout(r, delay));
         content = JSON.stringify({ extractedData: a.data, confidence: a.confidence, isValid: a.isValid ?? true, validationNotes: a.notes ?? null, side: a.side ?? null });

@@ -35,7 +35,7 @@ export interface DocumentIdentificationResult {
   }>;
   // PR2: which extraction tier produced this result. Used by callers to decide whether to escalate
   // or to send the user a "please re-upload" message after the final tier fails.
-  _extractionTier?: 'text' | 'vision-mini' | 'vision-strict-mini' | 'vision-strict-gpt4o';
+  _extractionTier?: 'text' | 'vision-mini' | 'vision-strict-mini' | 'vision-strict-gpt4o' | 'typed';
   // PR2: 1-indexed page number for multi-page (PDF) extraction.
   _pageNumber?: number;
   // Set when PDF rasterization itself failed (system/dependency/timeout/file-too-large),
@@ -64,6 +64,32 @@ export interface PdfExtractionResult {
   isScannedDocument?: boolean;
   error?: string;
 }
+
+/**
+ * Why the last reading failed, for the retry prompt and the log. A rejected Aadhaar number is not
+ * repeated: shown the wrong digits, the next model either copies them or refuses to answer, and
+ * the full number would land in the log.
+ */
+export function describeFailuresForRetry(failures: NonNullable<DocumentIdentificationResult['_validationFailures']>): string {
+  return failures
+    .map(f => f.field === 'aadhaar_number'
+      ? `${f.field} (expected ${f.expected})`
+      : `${f.field}="${f.value}" (expected ${f.expected})`)
+    .join(', ');
+}
+
+/** Long digit runs (ID numbers) shown as their last 4 digits only. */
+export function maskDigits(text: string): string {
+  return text.replace(/\d[\d ]{4,}\d/g, m => { const d = m.replace(/\D/g, ''); return d.length > 4 ? `****${d.slice(-4)}` : m; });
+}
+
+// Added to the retry prompt when the first Aadhaar reading failed its checksum.
+export const AADHAAR_CHECKSUM_RETRY_RULES = `
+The first reading of the Aadhaar number failed its checksum, so at least one digit was wrong (often two neighbouring digits swapped, or a 6/8/9/0 or 1/7 confused).
+- Read the 12-digit number fresh, one 4-digit group at a time, digit by digit. Do not rely on any earlier reading.
+- The server re-checks the checksum of whatever you return and the customer confirms it, so when the digits are visible return your best reading of all 12 digits.
+- Return null for the number only when it is covered, cut off or too blurred to see — not just because the first reading was wrong.
+- This overrides the "not 100% legible → null" rule for the Aadhaar number only.`;
 
 class DocumentIdentificationService {
   private async buildSystemPrompt(businessAccountId: string): Promise<string> {
@@ -456,7 +482,7 @@ IMPORTANT: When the image is NOT a recognized document (documentType is "unknown
                 docCfg?.scanModel === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini';
 
               const reason1 = result._validationFailures?.length
-                ? `Tier 1 produced invalid values: ${result._validationFailures.map(f => `${f.field}="${f.value}" (expected ${f.expected})`).join(', ')}`
+                ? `Tier 1 produced invalid values: ${describeFailuresForRetry(result._validationFailures)}`
                 : `Tier 1 confidence ${result.confidence} too low`;
               console.log(`[Document ID] PDF page ${pageFile} (${result.documentType}): Tier 1 inadequate — ${reason1}. Escalating to strict-${strictTier1Model}.`);
               const tier1Strict = await this.extractFieldsStrict(businessAccountId, result.documentType, [dataUrl], { model: strictTier1Model, escalationReason: reason1 });
@@ -468,7 +494,7 @@ IMPORTANT: When the image is NOT a recognized document (documentType is "unknown
               const tier1StrictFailed = this.needsEscalation(tier1Strict);
               if (tier1StrictFailed) {
                 const reason2 = tier1Strict._validationFailures?.length
-                  ? `Tier 1-strict still produced invalid values: ${tier1Strict._validationFailures.map(f => `${f.field}="${f.value}" (expected ${f.expected})`).join(', ')}`
+                  ? `Tier 1-strict still produced invalid values: ${describeFailuresForRetry(tier1Strict._validationFailures)}`
                   : `Tier 1-strict confidence ${tier1Strict.confidence} too low`;
                 console.log(`[Document ID] PDF page ${pageFile} (${result.documentType}): escalating to Tier 2 (gpt-4o strict). ${reason2}`);
                 const tier2Strict = this.mergeTierResults(
@@ -687,7 +713,7 @@ IMPORTANT: When the image is NOT a recognized document (documentType is "unknown
             : check.kind === 'checksum'
               ? '12-digit Aadhaar number — checksum failed, a digit was misread'
               : numberField.formatDescription || '12-digit number';
-          console.log(`[Document ID] FAIL-CLOSED: aadhaar_number "${check.digits || raw}" rejected (${check.kind}) — nulling field & marking failure`);
+          console.log(`[Document ID] FAIL-CLOSED: aadhaar_number "${maskDigits(String(check.digits || raw))}" rejected (${check.kind}) — nulling field & marking failure`);
           failures.push({ field: 'aadhaar_number', label: numberField.label, value: String(raw), expected, reason: 'format' });
           result.extractedData.aadhaar_number = null;
         }
@@ -798,8 +824,9 @@ PAN CARD — READ THIS CAREFULLY
       : '(none)';
 
     const customInstructions = (config.promptTemplate || '').trim();
+    const aadhaarChecksumRetry = !!escalationReason && isAadhaarKey(config.key) && /checksum/i.test(escalationReason);
     const escalationBlock = escalationReason
-      ? `\n\n══════ TIER 2 RETRY ══════\nThe previous extraction attempt failed: ${escalationReason}\nLook MORE carefully this time. Read each character one by one. Zoom mentally on the document number — count the digits.\n══════════════════════════`
+      ? `\n\n══════ TIER 2 RETRY ══════\nThe previous extraction attempt failed: ${escalationReason}\nLook MORE carefully this time. Read each character one by one. Zoom mentally on the document number — count the digits.${aadhaarChecksumRetry ? AADHAAR_CHECKSUM_RETRY_RULES : ''}\n══════════════════════════`
       : '';
 
     // Verify-style doc types (e.g. Bank Statement): no required field has a format regex.
@@ -1011,7 +1038,7 @@ Return JSON exactly matching the enforced schema. Do not add prose outside the J
         _extractionTier: tierLabel,
       };
 
-      console.log(`[Document ID] Strict ${tierLabel} for ${normalizedKey}: confidence=${result.confidence}, side=${result.side || 'n/a'}, fields=${Object.keys(result.extractedData || {}).filter(k => result.extractedData[k] != null && result.extractedData[k] !== '').join(',')}`);
+      console.log(`[Document ID] Strict ${tierLabel} for ${normalizedKey}: confidence=${result.confidence}, side=${result.side || 'n/a'}, fields=${Object.keys(result.extractedData || {}).filter(k => result.extractedData[k] != null && result.extractedData[k] !== '').join(',')}${result.validationNotes ? `, notes="${maskDigits(result.validationNotes).slice(0, 200)}"` : ''}`);
       await this.validateAndCorrectDocumentType(result, businessAccountId);
       return result;
     } catch (error: any) {
@@ -1215,7 +1242,7 @@ Rules:
     }
 
     const reason = tier1._validationFailures?.length
-      ? `Tier 1-strict produced invalid values: ${tier1._validationFailures.map(f => `${f.field}="${f.value}" (expected ${f.expected})`).join(', ')}`
+      ? `Tier 1-strict produced invalid values: ${describeFailuresForRetry(tier1._validationFailures)}`
       : `Tier 1-strict confidence ${tier1.confidence} too low`;
     console.log(`[Document ID] Escalating ${cls.docType} to Tier 2 (gpt-4o strict). ${reason}`);
     const tier2 = await this.extractFieldsStrict(
