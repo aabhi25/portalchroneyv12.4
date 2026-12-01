@@ -1423,6 +1423,8 @@ export interface WhatsappLeadSyncOptions {
   requireAutoSync?: boolean;
   /** Label for logs/meta, e.g. 'flow_completed', 'webhook', 'manual', 'bulk', 'recovery'. */
   source?: string;
+  /** With force: still never re-push a lead that is already synced (automatic retries). */
+  skipSynced?: boolean;
   /**
    * Only send documents the CRM hasn't received yet to the application this lead already
    * created (e.g. Aadhaar sent after the lead was synced). Never creates an applicant.
@@ -1703,7 +1705,7 @@ export async function syncWhatsappLeadToCustomCrm(
   }
 
   const claimId = crypto.randomUUID();
-  const claimed = await claimLeadForCrmSync(leadId, claimId, { force: force || !!options.documentsOnly, respectBackoff: !!options.respectBackoff, source, keepApplication: !!options.documentsOnly });
+  const claimed = await claimLeadForCrmSync(leadId, claimId, { force: force || !!options.documentsOnly, respectBackoff: !!options.respectBackoff, source, keepApplication: !!options.documentsOnly, skipSynced: !!options.skipSynced });
   if (!claimed) {
     const [current] = await db.select({ status: whatsappLeads.customCrmSyncStatus }).from(whatsappLeads).where(eq(whatsappLeads.id, leadId)).limit(1);
     const status = current?.status ?? null;

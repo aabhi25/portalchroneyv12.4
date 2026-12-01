@@ -27,6 +27,7 @@ import { wooCommerceSyncScheduler } from "./services/wooCommerceSync";
 import { leadsquaredRetryWorker } from "./services/leadsquaredRetryWorker";
 import { whatsappLsqSyncWorker } from "./services/whatsappLeadLsqSync";
 import { crmSyncRecoveryWorker } from "./services/crmSyncRecoveryWorker";
+import { documentRereadRetryWorker } from "./services/documentRereadRetryWorker";
 import { startLeadQualificationSweep } from "./services/leadQualificationService";
 import { dataRetentionWorker } from "./services/dataRetentionWorker";
 import { merittoSyncWorker } from "./services/merittoSync";
@@ -59,6 +60,7 @@ onShutdown("background-workers", () => {
   leadsquaredRetryWorker.stop();
   whatsappLsqSyncWorker.stop();
   crmSyncRecoveryWorker.stop();
+  documentRereadRetryWorker.stop();
   dataRetentionWorker.stop();
   merittoSyncWorker.stop();
   backupScheduler.stop();
@@ -413,6 +415,8 @@ console.log(`[Boot] AI Chroney server starting — commit=${BUILD_COMMIT} booted
     // Start CRM sync recovery worker (outbox pattern — retries sessions completed
     // but never CRM-synced, e.g. due to server crash during the async sync)
     crmSyncRecoveryWorker.start();
+    // CRM refused a lead for its data: read its photos again once, fill blanks, send again
+    documentRereadRetryWorker.start();
     startLeadQualificationSweep();
     dataRetentionWorker.start();
     // Website leads → Meritto, for accounts that switched it on
