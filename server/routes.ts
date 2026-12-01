@@ -160,6 +160,7 @@ import { getPublicAvatarConfig } from "./services/avatar/settingsService";
 import { aiBudgetService, AI_UNAVAILABLE_MESSAGE } from "./services/aiBudgetService";
 import { isAiBudgetExceededError } from "./lib/openaiClient";
 import whatsappDocumentsRoutes from "./routes/whatsappDocuments";
+import leadDocumentRereadRoutes from "./routes/leadDocumentReread";
 import { registerCampaignAudienceRoutes } from "./routes/campaignAudiences";
 import knowledgeChannelsRoutes, { invalidateKnowledgeCaches } from "./routes/knowledgeChannels";
 import { parseChannelsInput, isKnowledgeChannel } from "@shared/knowledgeChannels";
@@ -710,6 +711,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.error('[Avatar] Failed to close orphaned avatar sessions:', err?.message || err);
   });
   app.use(whatsappDocumentsRoutes);
+  app.use(leadDocumentRereadRoutes);
   app.use(knowledgeChannelsRoutes);
   app.use(storeSheetRoutes);
   

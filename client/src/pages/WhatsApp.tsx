@@ -4,6 +4,7 @@ import { HideInHub } from "@/components/hub/HideInHub";
 import { formatCrmSyncError } from "@/lib/crmSyncError";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { SharedNumberCard, CopyLinkButton } from "@/components/whatsapp/SharedNumberCard";
+import { RereadDocumentsDialog, type RereadLead } from "@/components/whatsapp/RereadDocumentsDialog";
 import { useLocation } from "wouter";
 import { SETTINGS_PATHS } from "@/pages/settings/settingsPaths";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -42,7 +43,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { MessageCircle, Settings, Users, Copy, Check, Phone, Mail, User, FileText, Image, Download, Upload, ExternalLink, MessagesSquare, ArrowLeft, Loader2, CheckCircle, XCircle, Plus, Trash2, GitBranch, Play, Pause, Edit, Info, GripVertical, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Sparkles, Clock, Inbox, BarChart3, Route, ShieldCheck, AlertTriangle, X, CalendarIcon, LayoutList, Sheet, Link2, Search, Zap, Pencil, FlaskConical, Megaphone, FileCode2, UsersRound } from "lucide-react";
+import { MessageCircle, Settings, Users, Copy, Check, Phone, Mail, User, FileText, Image, Download, Upload, ExternalLink, MessagesSquare, ArrowLeft, Loader2, CheckCircle, XCircle, Plus, Trash2, GitBranch, Play, Pause, Edit, Info, GripVertical, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Sparkles, Clock, Inbox, BarChart3, Route, ShieldCheck, AlertTriangle, X, CalendarIcon, LayoutList, Sheet, Link2, Search, Zap, Pencil, FlaskConical, Megaphone, FileCode2, UsersRound, ScanSearch } from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -430,6 +431,7 @@ export default function WhatsApp({ embeddedPage }: { embeddedPage?: "config" | "
   const [journeyVisibleCount, setJourneyVisibleCount] = useState<Record<string, number>>({});
   const [leadDetailOpen, setLeadDetailOpen] = useState(false);
   const [documentsDialogLead, setDocumentsDialogLead] = useState<WhatsappLead | null>(null);
+  const [rereadLead, setRereadLead] = useState<RereadLead | null>(null);
   const [documentsDialogAttachments, setDocumentsDialogAttachments] = useState<any[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<SelectedConversation | null>(null);
   const [conversationSearch, setConversationSearch] = useState("");
@@ -2201,6 +2203,31 @@ export default function WhatsApp({ embeddedPage }: { embeddedPage?: "config" | "
                                           variant="ghost"
                                           size="icon"
                                           className="h-8 w-8 rounded-full hover:bg-blue-50"
+                                          data-testid={`button-reread-${lead.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setRereadLead({
+                                              id: lead.id,
+                                              displayName: (lead.customerName && !isFlowPlaceholder(lead.customerName)) ? lead.customerName : (lead.senderPhone || "this lead"),
+                                              crmStatus: (lead as any).customCrmSyncStatus,
+                                            });
+                                          }}
+                                        >
+                                          <ScanSearch className="h-4 w-4 text-blue-500" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent><p>{customCrmEnabled ? "Re-read documents & send to CRM" : "Re-read documents"}</p></TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                )}
+                                {hasDocuments(lead) && (
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          className="h-8 w-8 rounded-full hover:bg-blue-50"
                                           onClick={async (e) => {
                                             e.stopPropagation();
                                             setDocumentsDialogLead(lead);
@@ -2832,6 +2859,13 @@ export default function WhatsApp({ embeddedPage }: { embeddedPage?: "config" | "
           })()}
         </DialogContent>
       </Dialog>
+
+      <RereadDocumentsDialog
+        lead={rereadLead}
+        crmEnabled={customCrmEnabled}
+        onClose={() => setRereadLead(null)}
+        formatSyncError={friendlySyncError}
+      />
 
       {/* View Documents Dialog */}
       <Dialog open={!!documentsDialogLead} onOpenChange={(open) => { if (!open) { setDocumentsDialogLead(null); setDocumentsDialogAttachments([]); } }}>
