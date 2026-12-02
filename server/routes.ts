@@ -10707,6 +10707,9 @@ Return ONLY the refined instruction, nothing else.`
       if (keyMode && keyMode !== "own" && !willHaveKey) {
         return res.status(400).json({ error: "Save the master OpenAI key first" });
       }
+      if (fallbackProvider && before?.fallbackApiKey && fallbackProvider !== (before.fallbackProvider || 'gemini') && !fallbackApiKey) {
+        return res.status(400).json({ error: "Switching the backup provider needs that provider's key" });
+      }
       const removingBackupKey = fallbackApiKey === null || fallbackApiKey === '';
       const backupWillHaveKey = removingBackupKey ? false : !!(fallbackApiKey || before?.fallbackApiKey);
       if (fallbackEnabled === true && !backupWillHaveKey) {
@@ -10715,9 +10718,12 @@ Return ONLY the refined instruction, nothing else.`
       const { keyModeOf, loadMasterKey } = await import("./services/masterKeySettings");
       // Removing the master key puts every account back on its own key.
       const nextMode = removingKey ? "own" : keyMode;
+      // A new backup provider without a model gets that provider's recommended one.
+      const backupModel = fallbackModel
+        ?? (fallbackProvider && fallbackProvider !== (before?.fallbackProvider || 'gemini') ? (fallbackProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-6-luna') : undefined);
       await storage.upsertMasterAiSettings({
         primaryProvider: 'openai', primaryApiKey,
-        fallbackProvider, fallbackApiKey, fallbackModel,
+        fallbackProvider, fallbackApiKey, fallbackModel: backupModel,
         ...(nextMode ? { keyMode: nextMode, masterEnabled: nextMode === "all" } : {}),
         // Removing the backup key switches the backup off.
         fallbackEnabled: removingBackupKey ? false : fallbackEnabled,
@@ -10735,36 +10741,6 @@ Return ONLY the refined instruction, nothing else.`
       res.json(await masterSettingsResponse(updated));
     } catch (error: any) {
       console.error('[Master AI Settings] Error updating:', error);
-      res.status(500).json({ error: error.message });
-    }
-  });
-
-  // SuperAdmin: Swap primary and fallback AI settings
-  app.post("/api/super-admin/master-ai-settings/swap", requireAuth, requireRole("super_admin"), async (req, res) => {
-    try {
-      const current = await storage.getMasterAiSettings();
-      if (!current) {
-        return res.status(400).json({ error: "No AI settings configured yet" });
-      }
-      await storage.upsertMasterAiSettings({
-        primaryProvider: current.fallbackProvider,
-        primaryApiKey: current.fallbackApiKey,
-        primaryModel: current.fallbackModel,
-        fallbackProvider: current.primaryProvider,
-        fallbackApiKey: current.primaryApiKey,
-        fallbackModel: current.primaryModel,
-      });
-      const updated = await storage.getMasterAiSettings();
-      const maskKey = (key: string | null) => key ? `****${key.slice(-4)}` : null;
-      res.json({
-        ...updated,
-        primaryApiKey: maskKey(updated?.primaryApiKey ?? null),
-        fallbackApiKey: maskKey(updated?.fallbackApiKey ?? null),
-        hasPrimaryKey: !!updated?.primaryApiKey,
-        hasFallbackKey: !!updated?.fallbackApiKey,
-      });
-    } catch (error: any) {
-      console.error('[Master AI Settings] Error swapping:', error);
       res.status(500).json({ error: error.message });
     }
   });

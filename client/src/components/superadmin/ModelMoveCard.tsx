@@ -74,7 +74,7 @@ export function ModelMoveCard() {
           const answering = effectiveModel(data.settings, job);
           const closes = closingDayLabel(chosen);
           return (
-            <div key={job} className="grid grid-cols-1 gap-2 border-b py-3 last:border-0 sm:grid-cols-[1fr_260px]" data-testid={`model-move-${job}`}>
+            <div key={job} className="grid grid-cols-1 gap-2 border-b py-3 last:border-0 sm:grid-cols-[1fr_300px]" data-testid={`model-move-${job}`}>
               <div className="min-w-0">
                 <p className="text-sm font-medium">{info.label}</p>
                 <p className="text-xs text-muted-foreground">{info.what}</p>

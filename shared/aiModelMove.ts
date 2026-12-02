@@ -49,7 +49,7 @@ export const AI_JOB_OLD_MODEL: Record<AiJob, string> = {
 export const MODEL_NOTE: Record<string, string> = {
   "gpt-6-luna": "fast, takes tools",
   "gpt-6.1-terra": "most careful, no tools",
-  "gpt-5.6-luna": "best on phone calls",
+  "gpt-5.6-luna": "takes tools, best on phone calls",
   "gpt-5.6-terra": "careful, no tools",
   "gpt-5.4-mini": "small and cheap",
   "gpt-realtime-2.1-mini": "natural voice",

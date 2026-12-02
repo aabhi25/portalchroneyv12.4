@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -6,159 +6,41 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Eye, EyeOff, Save, Bot, Zap, AlertCircle, CheckCircle2, ArrowUpDown, ChevronsUpDown, Check, Loader2, Wifi } from "lucide-react";
+import { Eye, EyeOff, Save, AlertCircle, CheckCircle2, Loader2, Wifi, KeyRound, LifeBuoy, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ModelMoveCard } from "@/components/superadmin/ModelMoveCard";
+import { effectiveModel, type ModelMoveSettings } from "@shared/aiModelMove";
 
-const OPENAI_MODELS = [
-  { value: "gpt-6-luna", label: "GPT-6 Luna (Recommended)", group: "Current" },
-  { value: "gpt-5.6-luna", label: "GPT-5.6 Luna", group: "Current" },
-  { value: "gpt-5.4-mini", label: "GPT-5.4 Mini", group: "Current" },
-  { value: "gpt-5.2", label: "GPT-5.2", group: "Current" },
-  { value: "gpt-4o-mini", label: "GPT-4o Mini (closes 14 Jan 2027)", group: "Closing" },
-  { value: "gpt-4o", label: "GPT-4o (closes 14 Jan 2027)", group: "Closing" },
-  { value: "gpt-4.1", label: "GPT-4.1 (closes 14 Jan 2027)", group: "Closing" },
-  { value: "gpt-4.1-mini", label: "GPT-4.1 Mini (closes 14 Jan 2027)", group: "Closing" },
-];
+/** Backup models: Gemini (recommended first) or a current OpenAI one on another key. */
+const BACKUP_MODELS: Record<string, { value: string; label: string }[]> = {
+  gemini: [
+    { value: "gemini-2.5-flash", label: "gemini-2.5-flash · recommended" },
+    { value: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite · cheaper" },
+    { value: "gemini-2.5-pro", label: "gemini-2.5-pro · slower, more careful" },
+    { value: "gemini-3-flash-preview", label: "gemini-3-flash-preview · preview" },
+  ],
+  openai: [
+    { value: "gpt-6-luna", label: "gpt-6-luna · recommended" },
+    { value: "gpt-5.6-luna", label: "gpt-5.6-luna" },
+    { value: "gpt-5.4-mini", label: "gpt-5.4-mini" },
+  ],
+};
 
-const GEMINI_MODELS = [
-  { value: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (Preview)", group: "Gemini 3" },
-  { value: "gemini-3-pro", label: "Gemini 3 Pro", group: "Gemini 3" },
-  { value: "gemini-3-flash-preview", label: "Gemini 3 Flash (Preview)", group: "Gemini 3" },
-  { value: "gemini-3-deep-think", label: "Gemini 3 Deep Think", group: "Gemini 3" },
-  { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro", group: "Gemini 2.5" },
-  { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Recommended)", group: "Gemini 2.5" },
-  { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite", group: "Gemini 2.5" },
-  { value: "gemini-2.0-flash", label: "Gemini 2.0 Flash ⚠ retiring 3/31", group: "Gemini 2.0" },
-  { value: "gemini-2.0-flash-lite", label: "Gemini 2.0 Flash Lite ⚠ retiring 3/31", group: "Gemini 2.0" },
-];
+type KeyMode = "own" | "missing" | "all";
 
 interface MasterAiSettings {
-  primaryProvider: string;
   primaryApiKey: string | null;
-  primaryModel: string;
   fallbackProvider: string;
   fallbackApiKey: string | null;
   fallbackModel: string;
-  masterEnabled: boolean;
+  keyMode: KeyMode;
   fallbackEnabled: boolean;
   hasPrimaryKey: boolean;
   hasFallbackKey: boolean;
-}
-
-function ModelCombobox({
-  value,
-  models,
-  onChange,
-}: {
-  value: string;
-  models: { value: string; label: string; group: string }[];
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const groups = Array.from(new Set(models.map((m) => m.group)));
-  const filtered = search
-    ? models.filter(
-        (m) =>
-          m.label.toLowerCase().includes(search.toLowerCase()) ||
-          m.value.toLowerCase().includes(search.toLowerCase())
-      )
-    : models;
-
-  const selectedLabel = models.find((m) => m.value === value)?.label ?? value;
-  const isCustom = value && !models.find((m) => m.value === value);
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          className="w-full justify-between font-normal"
-        >
-          <span className="truncate">{selectedLabel || "Select model..."}</span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-        <Command shouldFilter={false}>
-          <CommandInput
-            placeholder="Search or type a model name..."
-            value={search}
-            onValueChange={setSearch}
-          />
-          <CommandList>
-            {search && !filtered.length ? (
-              <CommandEmpty>
-                <div className="p-2 text-center">
-                  <p className="text-sm text-muted-foreground mb-2">No match in list</p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      onChange(search.trim());
-                      setSearch("");
-                      setOpen(false);
-                    }}
-                  >
-                    Use &ldquo;{search.trim()}&rdquo;
-                  </Button>
-                </div>
-              </CommandEmpty>
-            ) : (
-              <>
-                {(search
-                  ? [{ name: "Results", items: filtered }]
-                  : groups.map((g) => ({
-                      name: g,
-                      items: models.filter((m) => m.group === g),
-                    }))
-                ).map(({ name, items }) => (
-                  <CommandGroup key={name} heading={name}>
-                    {items.map((m) => (
-                      <CommandItem
-                        key={m.value}
-                        value={m.value}
-                        onSelect={() => {
-                          onChange(m.value);
-                          setSearch("");
-                          setOpen(false);
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            value === m.value ? "opacity-100" : "opacity-0"
-                          )}
-                        />
-                        {m.label}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                ))}
-                {isCustom && (
-                  <CommandGroup heading="Current (custom)">
-                    <CommandItem value={value} onSelect={() => { setOpen(false); }}>
-                      <Check className="mr-2 h-4 w-4 opacity-100" />
-                      {value}
-                    </CommandItem>
-                  </CommandGroup>
-                )}
-              </>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 interface TestResult {
@@ -167,431 +49,306 @@ interface TestResult {
   latencyMs?: number;
 }
 
-function ProviderSection({
-  title,
-  description,
-  provider,
-  apiKey,
-  model,
-  hasKey,
-  onProviderChange,
-  onApiKeyChange,
-  onModelChange,
-  onSave,
-  isSaving,
-  onTest,
-  isTesting,
-  testResult,
-  icon,
-}: {
-  title: string;
-  description: string;
-  provider: string;
-  apiKey: string;
-  model: string;
+const URL = "/api/super-admin/master-ai-settings";
+
+const KEY_MODE_OPTIONS: { value: KeyMode; label: string; help: string }[] = [
+  { value: "own", label: "Each account's own key", help: "An account without its own key uses the server's key." },
+  { value: "missing", label: "Master key for accounts without their own key", help: "Accounts with a key keep paying for themselves." },
+  { value: "all", label: "Master key for every account", help: "Overrides every account's own key while it's on. Their keys stay saved and are used again when you switch back." },
+];
+
+const PAYS: Record<KeyMode, string> = {
+  own: "each account's own key",
+  missing: "own keys, master key for accounts without one",
+  all: "the master key for every account",
+};
+
+/** A key field: dots for a saved key (click to replace), show/hide, and a connection test. */
+function KeyField({ label, placeholder, hasKey, value, onChange, onTest, testing, result, testId }: {
+  label: string;
+  placeholder: string;
   hasKey: boolean;
-  onProviderChange: (v: string) => void;
-  onApiKeyChange: (v: string) => void;
-  onModelChange: (v: string) => void;
-  onSave: () => void;
-  isSaving: boolean;
+  value: string;
+  onChange: (v: string) => void;
   onTest: () => void;
-  isTesting: boolean;
-  testResult: TestResult | null;
-  icon: React.ReactNode;
+  testing: boolean;
+  result: TestResult | null;
+  testId: string;
 }) {
   const [showKey, setShowKey] = useState(false);
-  const [isEditingKey, setIsEditingKey] = useState(false);
-  const models = provider === "gemini" ? GEMINI_MODELS : OPENAI_MODELS;
-
-  const showingDots = hasKey && !isEditingKey && !apiKey;
-  const canTest = hasKey || apiKey.length > 0;
-
+  const [editing, setEditing] = useState(false);
+  const showingDots = hasKey && !editing && !value;
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-2">
-          {icon}
-          <div>
-            <CardTitle className="text-base">{title}</CardTitle>
-            <CardDescription>{description}</CardDescription>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <Label>Provider</Label>
-          <Select value={provider} onValueChange={onProviderChange}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="openai">OpenAI (ChatGPT)</SelectItem>
-              <SelectItem value="gemini">Google Gemini</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-2">
-          <Label>API Key</Label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Input
-                type={showKey ? "text" : "password"}
-                value={showingDots ? "••••••••••••••••••••••••••••••••" : apiKey}
-                readOnly={showingDots}
-                onChange={(e) => onApiKeyChange(e.target.value)}
-                onFocus={() => {
-                  if (hasKey && !apiKey) {
-                    setIsEditingKey(true);
-                  }
-                }}
-                onBlur={() => {
-                  if (!apiKey) setIsEditingKey(false);
-                }}
-                placeholder={provider === "gemini" ? "AIza..." : "sk-..."}
-                className={`pr-10 ${showingDots ? "cursor-pointer" : ""}`}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (showingDots) {
-                    setIsEditingKey(true);
-                  } else {
-                    setShowKey(!showKey);
-                  }
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                {showingDots ? <Eye className="w-4 h-4" /> : showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-          {hasKey && (
-            <p className="text-xs text-muted-foreground flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-green-500" />
-              {isEditingKey || apiKey ? "Saving will replace the existing key" : "Key configured — click to replace"}
-            </p>
-          )}
-          <div className="flex items-center gap-2 pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onTest}
-              disabled={isTesting || !canTest}
-              className="gap-2"
-            >
-              {isTesting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Wifi className="w-3.5 h-3.5" />
-              )}
-              {isTesting ? "Testing..." : "Test Connection"}
-            </Button>
-            {testResult && (
-              <span
-                className={cn(
-                  "text-xs flex items-center gap-1 px-2 py-1 rounded-full font-medium",
-                  testResult.success
-                    ? "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300"
-                    : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
-                )}
-              >
-                {testResult.success ? (
-                  <>
-                    <CheckCircle2 className="w-3 h-3" />
-                    Connected{testResult.latencyMs !== undefined ? ` (${testResult.latencyMs}ms)` : ""}
-                  </>
-                ) : (
-                  <>
-                    <AlertCircle className="w-3 h-3" />
-                    {testResult.message}
-                  </>
-                )}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label>Model</Label>
-          <ModelCombobox value={model} models={models} onChange={onModelChange} />
-        </div>
-
-        <Button onClick={onSave} disabled={isSaving} className="w-full">
-          {isSaving ? (
-            <span className="flex items-center gap-2">
-              <span className="animate-spin">⟳</span> Saving...
-            </span>
-          ) : (
-            <span className="flex items-center gap-2">
-              <Save className="w-4 h-4" /> Save {title}
-            </span>
-          )}
+    <div className="space-y-2">
+      <Label>{label}</Label>
+      <div className="relative">
+        <Input
+          type={showKey ? "text" : "password"}
+          value={showingDots ? "••••••••••••••••••••••••••••••••" : value}
+          readOnly={showingDots}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => { if (hasKey && !value) setEditing(true); }}
+          onBlur={() => { if (!value) setEditing(false); }}
+          placeholder={placeholder}
+          className={cn("pr-10", showingDots && "cursor-pointer")}
+          data-testid={`${testId}-key`}
+        />
+        <button
+          type="button"
+          onClick={() => (showingDots ? setEditing(true) : setShowKey(!showKey))}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          aria-label={showKey ? "Hide key" : "Show key"}
+        >
+          {showKey && !showingDots ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </button>
+      </div>
+      {hasKey && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <CheckCircle2 className="h-3 w-3 text-green-500" />
+          {editing || value ? "Saving will replace the saved key" : "Key saved — click to replace"}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button type="button" variant="outline" size="sm" onClick={onTest} disabled={testing || !(hasKey || value)} className="gap-2" data-testid={`${testId}-test`}>
+          {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />}
+          {testing ? "Testing…" : "Test connection"}
         </Button>
-      </CardContent>
-    </Card>
+        {result && (
+          <span className={cn(
+            "flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium",
+            result.success ? "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300" : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
+          )}>
+            {result.success ? <CheckCircle2 className="h-3 w-3" /> : <AlertCircle className="h-3 w-3" />}
+            {result.success ? `Connected${result.latencyMs !== undefined ? ` (${result.latencyMs}ms)` : ""}` : result.message}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 
+function SectionTitle({ icon, title, description }: { icon: ReactNode; title: string; description: string }) {
+  return (
+    <div className="flex items-start gap-2">
+      <span className="mt-0.5">{icon}</span>
+      <div>
+        <CardTitle className="text-base">{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Super admin › AI providers › Chat: whose OpenAI key pays, the backup for chat replies, and the
+ * model each AI job uses.
+ */
 export default function SuperAdminChatApis() {
   const { toast } = useToast();
+  const { data: settings, isLoading } = useQuery<MasterAiSettings>({ queryKey: [URL], queryFn: () => apiRequest<MasterAiSettings>("GET", URL) });
+  const { data: models } = useQuery<{ settings: ModelMoveSettings }>({ queryKey: ["/api/super-admin/model-move"], queryFn: () => apiRequest("GET", "/api/super-admin/model-move") });
 
-  const { data: settings, isLoading } = useQuery<MasterAiSettings>({
-    queryKey: ["/api/super-admin/master-ai-settings"],
-    queryFn: () => apiRequest<MasterAiSettings>("GET", "/api/super-admin/master-ai-settings"),
-  });
+  const [masterKey, setMasterKey] = useState("");
+  const [backupProvider, setBackupProvider] = useState("");
+  const [backupKey, setBackupKey] = useState("");
+  const [backupModel, setBackupModel] = useState("");
+  const [saving, setSaving] = useState<null | "mode" | "master" | "backup" | "backupSwitch">(null);
+  const [testing, setTesting] = useState<null | "primary" | "fallback">(null);
+  const [testResult, setTestResult] = useState<Record<string, TestResult | null>>({});
 
-  const [primaryProvider, setPrimaryProvider] = useState<string>("");
-  const [primaryApiKey, setPrimaryApiKey] = useState("");
-  const [primaryModel, setPrimaryModel] = useState<string>("");
-  const [fallbackProvider, setFallbackProvider] = useState<string>("");
-  const [fallbackApiKey, setFallbackApiKey] = useState("");
-  const [fallbackModel, setFallbackModel] = useState<string>("");
-  const [masterEnabled, setMasterEnabled] = useState(false);
-  const [fallbackEnabled, setFallbackEnabled] = useState(true);
-  const [savingPrimary, setSavingPrimary] = useState(false);
-  const [savingFallback, setSavingFallback] = useState(false);
-  const [savingToggles, setSavingToggles] = useState(false);
-  const [isSwapping, setIsSwapping] = useState(false);
-  const [testingPrimary, setTestingPrimary] = useState(false);
-  const [testingFallback, setTestingFallback] = useState(false);
-  const [testResultPrimary, setTestResultPrimary] = useState<TestResult | null>(null);
-  const [testResultFallback, setTestResultFallback] = useState<TestResult | null>(null);
+  const keyMode = settings?.keyMode ?? "own";
+  const hasMaster = !!settings?.hasPrimaryKey;
+  const hasBackupKey = !!settings?.hasFallbackKey;
+  const provider = backupProvider || settings?.fallbackProvider || "gemini";
+  const backupModels = BACKUP_MODELS[provider] ?? BACKUP_MODELS.gemini;
+  const model = backupModel || (settings?.fallbackProvider === provider ? settings?.fallbackModel : "") || backupModels[0].value;
+  const chatModel = models ? effectiveModel(models.settings, "chat") : null;
 
-  const effectivePrimaryProvider = primaryProvider || settings?.primaryProvider || "openai";
-  const effectivePrimaryModel = primaryModel || settings?.primaryModel || "gpt-4o-mini";
-  const effectiveFallbackProvider = fallbackProvider || settings?.fallbackProvider || "gemini";
-  const effectiveFallbackModel = fallbackModel || settings?.fallbackModel || "gemini-2.5-flash";
-  const effectiveMasterEnabled = primaryProvider ? masterEnabled : (settings?.masterEnabled ?? false);
-  const effectiveFallbackEnabled = primaryProvider ? fallbackEnabled : (settings?.fallbackEnabled ?? true);
-
-  const save = async (payload: Partial<MasterAiSettings & { primaryApiKey?: string; fallbackApiKey?: string }>) => {
-    const data = await apiRequest<MasterAiSettings>("PUT", "/api/super-admin/master-ai-settings", payload);
-    queryClient.invalidateQueries({ queryKey: ["/api/super-admin/master-ai-settings"] });
+  const save = async (payload: Record<string, unknown>) => {
+    const data = await apiRequest<MasterAiSettings>("PUT", URL, payload);
+    queryClient.setQueryData([URL], data);
     return data;
   };
 
-  const handleSavePrimary = async () => {
-    setSavingPrimary(true);
+  const run = async (what: NonNullable<typeof saving>, payload: Record<string, unknown>, done: string, after?: () => void) => {
+    setSaving(what);
     try {
-      await save({
-        primaryProvider: effectivePrimaryProvider,
-        primaryModel: effectivePrimaryModel,
-        ...(primaryApiKey ? { primaryApiKey } : {}),
-      });
-      setPrimaryApiKey("");
-      toast({ title: "Primary provider saved" });
+      await save(payload);
+      after?.();
+      toast({ title: done, description: "In use within half a minute." });
     } catch (e: any) {
-      toast({ title: "Error", description: e.message, variant: "destructive" });
+      toast({ title: "Not saved", description: e.message, variant: "destructive" });
     } finally {
-      setSavingPrimary(false);
+      setSaving(null);
     }
   };
 
-  const handleSaveFallback = async () => {
-    setSavingFallback(true);
+  const changeMode = async (next: KeyMode) => {
+    if (next === keyMode) return;
+    if (next === "all" && !(await confirmDialog({
+      title: "Use the master key for every account?",
+      text: "Every account's AI (chats, WhatsApp, voice, phone calls, documents…) will be paid by the master key instead of its own. Their keys stay saved and are used again when you switch back.",
+      confirmLabel: "Use the master key",
+    }))) return;
+    await run("mode", { keyMode: next }, `Now paying with ${PAYS[next]}`);
+  };
+
+  const saveMaster = () => run("master", { primaryApiKey: masterKey }, "Master key saved", () => setMasterKey(""));
+
+  const saveBackup = () => run("backup", {
+    fallbackProvider: provider,
+    fallbackModel: model,
+    ...(backupKey ? { fallbackApiKey: backupKey } : {}),
+  }, "Backup saved", () => { setBackupKey(""); setBackupProvider(""); setBackupModel(""); });
+
+  const test = async (side: "primary" | "fallback") => {
+    setTesting(side);
+    setTestResult((r) => ({ ...r, [side]: null }));
     try {
-      await save({
-        fallbackProvider: effectiveFallbackProvider,
-        fallbackModel: effectiveFallbackModel,
-        ...(fallbackApiKey ? { fallbackApiKey } : {}),
-      });
-      setFallbackApiKey("");
-      toast({ title: "Fallback provider saved" });
+      const result = await apiRequest<TestResult>("POST", `${URL}/test`, side === "primary"
+        ? { side, provider: "openai", model: chatModel || "gpt-6-luna", ...(masterKey ? { apiKey: masterKey } : {}) }
+        : { side, provider, model, ...(backupKey ? { apiKey: backupKey } : {}) });
+      setTestResult((r) => ({ ...r, [side]: result }));
     } catch (e: any) {
-      toast({ title: "Error", description: e.message, variant: "destructive" });
+      setTestResult((r) => ({ ...r, [side]: { success: false, message: e.message || "Request failed" } }));
     } finally {
-      setSavingFallback(false);
+      setTesting(null);
+      setTimeout(() => setTestResult((r) => ({ ...r, [side]: null })), 8000);
     }
   };
 
-  const handleToggle = async (key: "masterEnabled" | "fallbackEnabled", value: boolean) => {
-    setSavingToggles(true);
-    try {
-      await save({ [key]: value });
-      if (key === "masterEnabled") setMasterEnabled(value);
-      else setFallbackEnabled(value);
-      toast({ title: value ? "Enabled" : "Disabled", description: key === "masterEnabled" ? "Master keys are now " + (value ? "active" : "inactive") : "Fallback is now " + (value ? "active" : "inactive") });
-    } catch (e: any) {
-      toast({ title: "Error", description: e.message, variant: "destructive" });
-    } finally {
-      setSavingToggles(false);
-    }
-  };
-
-  const handleSwap = async () => {
-    setIsSwapping(true);
-    try {
-      await apiRequest("POST", "/api/super-admin/master-ai-settings/swap");
-      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/master-ai-settings"] });
-      setPrimaryProvider("");
-      setPrimaryModel("");
-      setFallbackProvider("");
-      setFallbackModel("");
-      toast({ title: "Providers swapped", description: "Primary and fallback have been exchanged." });
-    } catch (e: any) {
-      toast({ title: "Error", description: e.message, variant: "destructive" });
-    } finally {
-      setIsSwapping(false);
-    }
-  };
-
-  const handleTest = async (side: "primary" | "fallback") => {
-    const isPrimary = side === "primary";
-    const setTesting = isPrimary ? setTestingPrimary : setTestingFallback;
-    const setResult = isPrimary ? setTestResultPrimary : setTestResultFallback;
-    const provider = isPrimary ? effectivePrimaryProvider : effectiveFallbackProvider;
-    const model = isPrimary ? effectivePrimaryModel : effectiveFallbackModel;
-    const newKey = isPrimary ? primaryApiKey : fallbackApiKey;
-
-    setTesting(true);
-    setResult(null);
-    try {
-      const result = await apiRequest<TestResult>("POST", "/api/super-admin/master-ai-settings/test", {
-        provider,
-        side,
-        model,
-        ...(newKey ? { apiKey: newKey } : {}),
-      });
-      setResult(result);
-      setTimeout(() => setResult(null), 8000);
-    } catch (e: any) {
-      setResult({ success: false, message: e.message || "Request failed" });
-      setTimeout(() => setResult(null), 8000);
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  if (isLoading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="text-muted-foreground">Loading...</div>
-      </div>
-    );
+  if (isLoading || !settings) {
+    return <div className="flex items-center justify-center p-6 text-muted-foreground">Loading…</div>;
   }
 
-  const activeMaster = settings?.masterEnabled;
-  const hasPrimary = settings?.hasPrimaryKey;
-  const hasFallback = settings?.hasFallbackKey;
+  const backupLine = settings.fallbackEnabled
+    ? `${settings.fallbackProvider === "openai" ? "OpenAI" : "Gemini"} ${settings.fallbackModel}`
+    : hasBackupKey ? "off" : "off (no key saved)";
 
   return (
     <div className="max-w-3xl space-y-6">
-      <p className="text-sm text-muted-foreground">
-        Master keys replace every account's own chat key while they are on. The backup provider takes over when the main one fails.
-      </p>
+      <div className="flex items-start gap-2 rounded-lg border border-black/[0.07] bg-white px-4 py-3 text-sm dark:bg-card" data-testid="ai-now-answering">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+        <p className="text-gray-700 dark:text-gray-200">
+          <span className="font-medium">Now answering:</span> chat replies on <span className="font-medium">{chatModel ?? "…"}</span>, paid by {PAYS[keyMode]}.{" "}
+          Backup: <span className={cn("font-medium", !settings.fallbackEnabled && "text-amber-700 dark:text-amber-300")}>{backupLine}</span>.
+        </p>
+      </div>
 
-      {activeMaster && hasPrimary ? (
-        <div className="flex items-center gap-2 px-4 py-3 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-lg text-sm">
-          <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
-          <span className="text-green-800 dark:text-green-200 font-medium">
-            Every account now uses the master keys: {settings.primaryProvider === "gemini" ? "Google Gemini" : "OpenAI"} ({settings.primaryModel})
-            {settings.fallbackEnabled && hasFallback && (
-              <>, with {settings.fallbackProvider === "gemini" ? "Google Gemini" : "OpenAI"} ({settings.fallbackModel}) as backup</>
-            )}
-          </span>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 px-4 py-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
-          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-          <span className="text-amber-800 dark:text-amber-200">
-            {!hasPrimary ? "Each account uses its own chat key. No master key is saved." : "Each account uses its own chat key. Master keys are saved but switched off."}
-          </span>
-        </div>
-      )}
-
-      <Card>
+      <Card data-testid="ai-keys-card">
         <CardHeader>
-          <CardTitle className="text-base">Master control</CardTitle>
-          <CardDescription>Which keys every account's chats use</CardDescription>
+          <SectionTitle icon={<KeyRound className="h-5 w-5 text-blue-500" />} title="Keys" description="Whose OpenAI key pays for the AI. Usage is still recorded under each account." />
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium text-sm">Use master keys for every account</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                When on, all business accounts use the main provider below instead of their own keys
-              </p>
-            </div>
-            <Switch
-              checked={effectiveMasterEnabled}
-              onCheckedChange={(v) => handleToggle("masterEnabled", v)}
-              disabled={savingToggles || !hasPrimary}
+        <CardContent className="space-y-5">
+          <RadioGroup value={keyMode} onValueChange={(v) => changeMode(v as KeyMode)} disabled={saving !== null} className="space-y-1">
+            {KEY_MODE_OPTIONS.map((o) => {
+              const needsKey = o.value !== "own" && !hasMaster;
+              return (
+                <label
+                  key={o.value}
+                  htmlFor={`key-mode-${o.value}`}
+                  className={cn("flex items-start gap-3 rounded-lg border px-3 py-2.5", keyMode === o.value ? "border-primary/40 bg-primary/5" : "border-transparent", needsKey ? "opacity-60" : "cursor-pointer")}
+                >
+                  <RadioGroupItem id={`key-mode-${o.value}`} value={o.value} disabled={needsKey} className="mt-0.5" data-testid={`key-mode-${o.value}`} />
+                  <span>
+                    <span className="block text-sm font-medium">{o.label}</span>
+                    <span className="block text-xs text-muted-foreground">{needsKey ? "Save a master key below first." : o.help}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </RadioGroup>
+
+          <div className="space-y-3 border-t pt-4">
+            <KeyField
+              label="Master OpenAI key"
+              placeholder="sk-..."
+              hasKey={hasMaster}
+              value={masterKey}
+              onChange={setMasterKey}
+              onTest={() => test("primary")}
+              testing={testing === "primary"}
+              result={testResult.primary ?? null}
+              testId="master"
             />
-          </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium text-sm">Use the backup provider if the main one fails</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                For example a wrong key or used-up quota: the reply is retried with the backup provider
-              </p>
-            </div>
-            <Switch
-              checked={effectiveFallbackEnabled}
-              onCheckedChange={(v) => handleToggle("fallbackEnabled", v)}
-              disabled={savingToggles}
-            />
+            <Button onClick={saveMaster} disabled={saving !== null || !masterKey.trim()} className="gap-2" data-testid="master-save">
+              {saving === "master" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Save master key
+            </Button>
           </div>
         </CardContent>
       </Card>
 
-      <ProviderSection
-        title="Main provider"
-        description="Answers every chat while master keys are on"
-        provider={effectivePrimaryProvider}
-        apiKey={primaryApiKey}
-        model={effectivePrimaryModel}
-        hasKey={!!settings?.hasPrimaryKey}
-        onProviderChange={(v) => {
-          setPrimaryProvider(v);
-          const defaultModel = v === "gemini" ? "gemini-2.5-flash" : "gpt-6-luna";
-          setPrimaryModel(defaultModel);
-        }}
-        onApiKeyChange={setPrimaryApiKey}
-        onModelChange={setPrimaryModel}
-        onSave={handleSavePrimary}
-        isSaving={savingPrimary}
-        onTest={() => handleTest("primary")}
-        isTesting={testingPrimary}
-        testResult={testResultPrimary}
-        icon={<Zap className="w-5 h-5 text-blue-500" />}
-      />
+      <Card data-testid="ai-backup-card">
+        <CardHeader>
+          <SectionTitle
+            icon={<LifeBuoy className="h-5 w-5 text-purple-500" />}
+            title="If a chat reply fails"
+            description="When OpenAI can't give a chat reply (wrong key, quota used up, OpenAI down), it is sent once to the backup. Covers website, WhatsApp, Instagram and Facebook replies."
+          />
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium">Use the backup</p>
+              <p className="text-xs text-muted-foreground">{hasBackupKey ? "Test the key before you rely on it." : "Save and test a backup key first."}</p>
+            </div>
+            <Switch
+              checked={settings.fallbackEnabled}
+              disabled={saving !== null || !hasBackupKey}
+              onCheckedChange={(v) => run("backupSwitch", { fallbackEnabled: v }, v ? "Backup on" : "Backup off")}
+              data-testid="backup-switch"
+            />
+          </div>
 
-      <div className="flex items-center justify-center">
-        <Button
-          variant="outline"
-          onClick={handleSwap}
-          disabled={isSwapping || (!settings?.hasPrimaryKey && !settings?.hasFallbackKey)}
-          className="gap-2 text-sm"
-        >
-          <ArrowUpDown className={`w-4 h-4 ${isSwapping ? "animate-spin" : ""}`} />
-          {isSwapping ? "Swapping..." : "Swap main and backup"}
-        </Button>
-      </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Backup provider</Label>
+              <Select value={provider} onValueChange={(v) => { setBackupProvider(v); setBackupModel(""); }}>
+                <SelectTrigger data-testid="backup-provider"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="gemini">Google Gemini</SelectItem>
+                  <SelectItem value="openai">OpenAI (another key)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Backup model</Label>
+              <Select value={model} onValueChange={setBackupModel}>
+                <SelectTrigger data-testid="backup-model"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {backupModels.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
+                  {!backupModels.some((m) => m.value === model) && <SelectItem value={model}>{model}</SelectItem>}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
 
-      <ProviderSection
-        title="Backup provider"
-        description="Takes over automatically when the main provider fails"
-        provider={effectiveFallbackProvider}
-        apiKey={fallbackApiKey}
-        model={effectiveFallbackModel}
-        hasKey={!!settings?.hasFallbackKey}
-        onProviderChange={(v) => {
-          setFallbackProvider(v);
-          const defaultModel = v === "gemini" ? "gemini-2.5-flash" : "gpt-6-luna";
-          setFallbackModel(defaultModel);
-        }}
-        onApiKeyChange={setFallbackApiKey}
-        onModelChange={setFallbackModel}
-        onSave={handleSaveFallback}
-        isSaving={savingFallback}
-        onTest={() => handleTest("fallback")}
-        isTesting={testingFallback}
-        testResult={testResultFallback}
-        icon={<Bot className="w-5 h-5 text-purple-500" />}
-      />
+          <KeyField
+            label={provider === "gemini" ? "Gemini key" : "Backup OpenAI key"}
+            placeholder={provider === "gemini" ? "AIza..." : "sk-..."}
+            hasKey={hasBackupKey && settings.fallbackProvider === provider}
+            value={backupKey}
+            onChange={setBackupKey}
+            onTest={() => test("fallback")}
+            testing={testing === "fallback"}
+            result={testResult.fallback ?? null}
+            testId="backup"
+          />
+          <Button
+            onClick={saveBackup}
+            disabled={saving !== null || (!backupKey.trim() && provider === settings.fallbackProvider && model === settings.fallbackModel) || (provider !== settings.fallbackProvider && !backupKey.trim())}
+            className="gap-2"
+            data-testid="backup-save"
+          >
+            {saving === "backup" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            Save backup
+          </Button>
+          {provider !== settings.fallbackProvider && hasBackupKey && (
+            <p className="text-xs text-muted-foreground">Switching provider needs that provider's key.</p>
+          )}
+        </CardContent>
+      </Card>
 
       <ModelMoveCard />
     </div>

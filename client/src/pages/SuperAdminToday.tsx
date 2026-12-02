@@ -12,7 +12,13 @@ import { currentIstMonth, formatInr, formatUsd, monthLabel } from "@/components/
 
 interface FailedJob { id: string; operation: string; backupType: string | null; startedAt: string }
 interface BackupStats { totalBackups: number; newestBackup: string | null }
-interface MasterSettings { masterEnabled: boolean; hasPrimaryKey: boolean; fallbackEnabled: boolean; hasFallbackKey: boolean }
+interface MasterSettings { keyMode?: "own" | "missing" | "all"; masterEnabled: boolean; hasPrimaryKey: boolean; fallbackEnabled: boolean; hasFallbackKey: boolean }
+
+const KEY_MODE_TEXT = {
+  own: { help: "Each account uses its own key", badge: "Own keys" },
+  missing: { help: "Master key for accounts without their own", badge: "Master if missing" },
+  all: { help: "Master key for every account", badge: "Master" },
+} as const;
 
 const getJson = (url: string) => async () => {
   const res = await fetch(url, { credentials: "include" });
@@ -106,17 +112,17 @@ export default function SuperAdminToday() {
         <SaCard title="Platform">
           <Link href="/super-admin/ai-providers" className="block hover:bg-gray-50/70">
             <SaRow
-              label="Chat keys"
-              help={master.data?.masterEnabled ? "Master keys are on: every account uses them" : "Each account uses its own key"}
+              label="Who pays for AI"
+              help={KEY_MODE_TEXT[master.data?.keyMode ?? "own"].help}
             >
-              <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${master.data?.masterEnabled ? "bg-violet-50 text-violet-700" : "bg-gray-100 text-gray-600"}`}>
-                {master.data?.masterEnabled ? "Master" : "Per account"}
+              <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${(master.data?.keyMode ?? "own") !== "own" ? "bg-violet-50 text-violet-700" : "bg-gray-100 text-gray-600"}`}>
+                {KEY_MODE_TEXT[master.data?.keyMode ?? "own"].badge}
               </span>
               <ChevronRight className="h-4 w-4 text-gray-400" />
             </SaRow>
           </Link>
           <Link href="/super-admin/ai-providers" className="block hover:bg-gray-50/70">
-            <SaRow label="Backup provider" help={master.data?.fallbackEnabled && master.data?.hasFallbackKey ? "Takes over if the main provider fails" : "Not in use"}>
+            <SaRow label="Backup for chat replies" help={master.data?.fallbackEnabled && master.data?.hasFallbackKey ? "Answers when OpenAI can't" : master.data?.hasFallbackKey ? "Off" : "Off: no backup key saved"}>
               <ChevronRight className="h-4 w-4 text-gray-400" />
             </SaRow>
           </Link>
