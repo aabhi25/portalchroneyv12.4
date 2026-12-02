@@ -4,7 +4,7 @@ import { aiUsageLogger } from './services/aiUsageLogger';
 import { isTopscholarAccount } from './services/topscholar/config';
 import { createOpenAI, OPENAI_TIMEOUTS } from "./lib/openaiClient";
 import { withoutUsageTracking } from "./lib/requestContext";
-import { billedModel, jobMoved } from "./lib/modelMove";
+import { billedModel, jobModel } from "./lib/modelMove";
 import { assistantAskedForNameIn, emailInMessage, isDecline, isValidLeadName, nameStatedInHistory } from './services/leadCapture/detectors';
 import { selectInstructionsForMessage } from './services/chatContext/customInstructions';
 import { K12_PHOTO_MAX_TOKENS, K12_PHOTO_TIMEOUT_MS, k12PhotoModels } from './services/k12TurnRules';
@@ -1474,7 +1474,7 @@ ${extraFinalBlock.trim()}` : ''}`;
           model: model,
           messages: attempts[i].messages,
           // Only the reply's text is read here, and the photo model takes no tools: none on a photo try.
-          tools: tools.length > 0 && !(photoShown && jobMoved('precise', businessAccountId)) ? tools : undefined,
+          tools: tools.length > 0 && !(photoShown && /terra/.test(jobModel('precise'))) ? tools : undefined,
           ...(this.isThinkingModel(model) ? {} : { temperature: 0.7 }),
           max_tokens: photo ? K12_PHOTO_MAX_TOKENS : 1000,
           stream: true,

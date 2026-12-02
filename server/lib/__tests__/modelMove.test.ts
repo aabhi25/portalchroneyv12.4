@@ -7,16 +7,23 @@ import type { AddressInfo } from "net";
 import { createOpenAI, __setUsageRecorderForTests, flushUsageRecords, type UsageRecord } from "../openaiClient";
 import { __resetModelMoveForTests, billedModel, bodyFor, jobOf, modelChain, setModelMoveSettings } from "../modelMove";
 import { runWithContext } from "../requestContext";
-import { AI_JOBS, defaultModelMove, modelClosed, readModelMove, type MoveMode } from "@shared/aiModelMove";
+import { AI_JOBS, AI_JOB_OLD_MODEL, defaultModelMove, modelClosed, readModelMove, recommendedModel } from "@shared/aiModelMove";
 
 let failed = 0;
 function expect(cond: any, label: string, detail?: unknown) {
   if (!cond) { failed++; console.error(`✗ ${label}${detail !== undefined ? ` — got: ${JSON.stringify(detail)}` : ""}`); } else { console.log(`✓ ${label}`); }
 }
-const move = (mode: MoveMode, jobs: readonly string[] = AI_JOBS, accounts: string[] = []) => {
+/** "new": the jobs on their recommended model; "old": on the closing model they were written for. */
+const move = (mode: "new" | "old", jobs: readonly string[] = AI_JOBS) => {
   const s = defaultModelMove();
-  for (const j of AI_JOBS) s[j] = { mode: "old", accounts: [] };
-  for (const j of jobs) (s as any)[j] = { mode, accounts };
+  for (const j of AI_JOBS) s[j] = { model: AI_JOB_OLD_MODEL[j] };
+  for (const j of jobs) (s as any)[j] = { model: mode === "new" ? recommendedModel(j as any) : AI_JOB_OLD_MODEL[j as keyof typeof AI_JOB_OLD_MODEL] };
+  setModelMoveSettings(s);
+};
+const choose = (job: string, model: string) => {
+  const s = { ...defaultModelMove() } as any;
+  for (const j of AI_JOBS) s[j] = { model: AI_JOB_OLD_MODEL[j] };
+  s[job] = { model };
   setModelMoveSettings(s);
 };
 
@@ -85,7 +92,7 @@ async function main() {
   expect(seen[2].model === "gpt-4o-mini", "a call with tools is a chat reply: not moved with small jobs", seen[2].model);
 
   // ── jobs ──
-  expect(jobOf({ model: "gpt-4o-mini", messages: photo }) === "precise", "a photo call counts as documents and photos");
+  expect(jobOf({ model: "gpt-4o-mini", messages: photo }) === "small" && jobOf({ model: "gpt-5.2", messages: photo }) === "precise", "a photo for a small model is a quick look; for a big one, documents and photos");
   expect(jobOf({ model: "gpt-4.1-mini" }, "chat") === "phone", "the phone model in the chat service is the phone job");
   expect(jobOf({ model: "gpt-4.1" }, "chat") === "precise", "a photo answer in a chat is documents and photos");
   expect(jobOf({ model: "gpt-4.1-mini" }, "tutor") === "tutor", "the tutor is the tutor");
@@ -113,12 +120,20 @@ async function main() {
   expect(chunks.length === 1 && chunks[0].choices[0].delta.content === "Hi", "stream: the caller sees the same chunks", chunks.length);
   expect(records.length === 2 && records.every((r) => r.model === "gpt-6-luna" && r.tokensInputCacheWrite === 900), "usage is recorded under the model that answered", records.map((r) => r.model));
 
-  // ── chosen accounts only ──
-  fresh(); move("accounts", ["chat"], ["acc-1"]);
-  await client({ job: "chat", businessAccountId: "acc-1" }).chat.completions.create({ model: "gpt-4o-mini", messages });
-  await client({ job: "chat", businessAccountId: "acc-2" }).chat.completions.create({ model: "gpt-4o-mini", messages });
-  await runWithContext({ businessAccountId: "acc-1" }, () => client({ job: "chat" }).chat.completions.create({ model: "gpt-4o-mini", messages }));
-  expect(seen.map((b) => b.model).join() === "gpt-6-luna,gpt-4o-mini,gpt-6-luna", "chosen accounts: only theirs move", seen.map((b) => b.model));
+  // ── a model chosen by name ──
+  fresh(); choose("chat", "gpt-5.4-mini");
+  await client({ job: "chat" }).chat.completions.create({ model: "gpt-4o-mini", messages, tools, max_tokens: 50 });
+  await client({ job: "chat" }).chat.completions.create({ model: "gpt-6-luna", messages, tools });
+  await client({ job: "chat" }).chat.completions.create({ model: "gpt-5.2", messages, tools });
+  expect(seen.every((b) => b.model === "gpt-5.4-mini") && seen[0].max_completion_tokens === 50 && seen[0].reasoning_effort === "none", "chat replies: whatever the code names, the chosen model answers", seen.map((b) => b.model));
+  expect(modelChain({ model: "gpt-4o-mini", tools }, "chat").join() === "gpt-5.4-mini,gpt-4o-mini,gpt-6-luna,gpt-5.6-luna", "…with the old, recommended and spare models behind it", modelChain({ model: "gpt-4o-mini", tools }, "chat"));
+  expect(modelChain({ model: "gpt-4o-mini" }, "small")[0] === "gpt-4o-mini", "another job keeps its own model");
+  fresh(); choose("precise", "gpt-5.6-terra");
+  expect(modelChain({ model: "gpt-4o" }, "precise")[0] === "gpt-5.6-terra" && modelChain({ model: "gpt-4.1", tools }, "precise")[0] === "gpt-5.6-luna", "a Terra chosen for documents: its Luna sibling when the call has tools");
+  fresh(); choose("chat", "gpt-4o-mini");
+  Date.now = () => Date.parse("2027-01-15T00:00:00Z");
+  expect(modelChain({ model: "gpt-4o-mini", tools }, "chat")[0] === "gpt-6-luna", "a chosen model that has closed: the recommended one answers");
+  Date.now = real;
 
   // ── a key that can't use the new model ──
   fresh(); move("new"); keyLacks.set("sk-a", new Set(["gpt-6-luna"])); records.length = 0;
@@ -168,8 +183,9 @@ async function main() {
 
   // ── names and settings ──
   expect(billedModel("gpt-4o-mini", "gpt-6-luna") === "gpt-6-luna" && billedModel("gpt-4o-mini", "gpt-4o-mini-2024-07-18") === "gpt-4o-mini" && billedModel("gpt-4o-mini", undefined) === "gpt-4o-mini" && billedModel("gpt-5.2", "whatever") === "gpt-5.2", "billedModel");
-  const read = readModelMove({ chat: { mode: "accounts", accounts: ["a", "a", 5, "b c"] }, small: { mode: "sometimes" }, junk: 1 });
-  expect(read.chat.accounts.join() === "a" && read.small.mode === defaultModelMove().small.mode && Object.keys(read).length === AI_JOBS.length, "unreadable settings fall back to the default", read);
+  const read = readModelMove({ chat: { model: "gpt-5.4-mini" }, small: { mode: "sometimes" }, precise: { model: "gpt-6-luna-pro" }, phone: { mode: "old" }, tutor: { mode: "accounts", accounts: ["a"] }, hear: { mode: "new" }, junk: 1 });
+  expect(read.chat.model === "gpt-5.4-mini" && read.small.model === "gpt-6-luna" && read.precise.model === "gpt-6.1-terra" && Object.keys(read).length === AI_JOBS.length, "a model not offered for its job falls back to the recommended one", read);
+  expect(read.phone.model === "gpt-4.1-mini" && read.tutor.model === "gpt-4.1-mini" && read.hear.model === "gpt-transcribe", "older saved switches keep their meaning (new / old / some accounts)", read);
   expect(modelClosed("gpt-4o", Date.parse("2027-01-14T00:00:00Z")) && !modelClosed("gpt-4o", Date.parse("2027-01-13T23:59:00Z")) && !modelClosed("gpt-6-luna"), "closing days");
 
   __setUsageRecorderForTests(null);

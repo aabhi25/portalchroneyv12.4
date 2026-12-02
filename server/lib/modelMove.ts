@@ -1,15 +1,16 @@
 /**
- * Sends OpenAI chat calls written for a closing model to its replacement (shared/aiModelMove.ts),
- * job by job, and corrects the settings the newer models take differently:
+ * Sends every OpenAI chat call of a job to the model chosen for that job (Super Admin › AI providers
+ * › AI models, shared/aiModelMove.ts), whatever model the code names, and corrects the settings the
+ * newer models take differently:
  *   - max_tokens → max_completion_tokens; reasoning_effort "none" (no thinking, so no extra delay,
  *     and the only setting gpt-6-luna takes with tools in Chat Completions);
  *   - temperature / top_p are kept while a model takes them: one that refuses is remembered.
- * Safety nets, whatever the switch says: a key that can't use the model asked for (or a model
- * that has closed) is answered by the next one in the chain, and that is remembered for an hour.
- * Kept free of DB imports; services/modelMoveSettings.ts loads the saved switches.
+ * Safety nets, whatever is chosen: a key that can't use the model (or a model that has closed) is
+ * answered by the next one in the job's chain, and that is remembered for an hour.
+ * Kept free of DB imports; services/modelMoveSettings.ts loads the saved choices.
  */
 import { createHash } from "crypto";
-import { AI_JOBS, defaultModelMove, modelClosed, type AiJob, type ModelMoveSettings } from "@shared/aiModelMove";
+import { AI_JOBS, AI_JOB_OLD_MODEL, defaultModelMove, effectiveModel, modelClosed, recommendedModel, type AiJob, type ModelMoveSettings } from "@shared/aiModelMove";
 
 export type { AiJob } from "@shared/aiModelMove";
 
@@ -23,16 +24,30 @@ export const TERRA = "gpt-6.1-terra";
  */
 export const PHONE_MODEL = "gpt-5.6-luna";
 
-const NEW_MODEL: Record<string, string> = {
-  "gpt-4o-mini": LUNA,
-  "gpt-4.1-mini": LUNA,
-  "gpt-4o": TERRA,
-  "gpt-4.1": TERRA,
+/**
+ * The chat models this router manages: a call naming one of them goes to its job's model. Any other
+ * model (Gemini, a model a feature picks for itself) is sent as written.
+ */
+const MANAGED = new Set([
+  "gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1",
+  LUNA, TERRA, "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.4-mini", "gpt-5.2",
+]);
+/** Last resort per job, not on the closing list. */
+const SPARE: Record<string, string> = { chat: "gpt-5.6-luna", small: "gpt-5.6-luna", precise: "gpt-5.6-terra", phone: LUNA, tutor: "gpt-5.6-luna" };
+/** A model refused by a key: the ones to try next (a closing model's replacement, a new model's predecessor). */
+const NEXT_AFTER_REFUSAL: Record<string, string[]> = {
+  [LUNA]: ["gpt-4o-mini", "gpt-5.6-luna"],
+  [TERRA]: ["gpt-4o", "gpt-5.6-terra"],
+  "gpt-5.6-luna": [LUNA, "gpt-4o-mini"],
+  "gpt-5.6-terra": [TERRA, "gpt-4o"],
+  "gpt-5.4-mini": [LUNA, "gpt-4o-mini"],
+  "gpt-4o-mini": [LUNA, "gpt-5.6-luna"],
+  "gpt-4.1-mini": [LUNA, "gpt-5.6-luna"],
+  "gpt-4o": [TERRA, "gpt-5.6-terra"],
+  "gpt-4.1": [TERRA, "gpt-5.6-terra"],
 };
-/** The closing model that answers when a key can't use the new one (and it hasn't closed yet). */
-const OLD_MODEL: Record<string, string> = { [LUNA]: "gpt-4o-mini", [TERRA]: "gpt-4o" };
-/** Last resort, not on the closing list. */
-const SPARE: Record<string, string> = { [LUNA]: "gpt-5.6-luna", [TERRA]: "gpt-5.6-terra" };
+/** Terra takes no tools in Chat Completions: its tool-taking sibling. */
+const WITH_TOOLS: Record<string, string> = { [TERRA]: LUNA, "gpt-5.6-terra": "gpt-5.6-luna" };
 /** Newer models known to take reasoning_effort "none". */
 const NO_THINKING = /^gpt-(6-luna|6-sol|6\.1-terra|5\.6-|5\.4|5\.2|5\.1)/;
 /** Room for the thinking of a model that can't switch it off. */
@@ -40,18 +55,28 @@ const THINKING_ROOM = 2000;
 const UNAVAILABLE_MS = 60 * 60 * 1000;
 
 let settings: ModelMoveSettings = defaultModelMove();
+/** Tests only: calls go out exactly as written (pretend OpenAIs that answer by model name). */
+let asWritten = false;
 
 export function setModelMoveSettings(next: ModelMoveSettings): void {
+  asWritten = false;
   settings = next;
 }
 export function getModelMoveSettings(): ModelMoveSettings {
   return settings;
 }
 
-/** Whether a job uses its new model for this account. */
-export function jobMoved(job: AiJob, accountId?: string | null): boolean {
-  const s = settings[job];
-  return s.mode === "new" || (s.mode === "accounts" && !!accountId && s.accounts.includes(accountId));
+/** The model that answers a job now (the chosen one, or the recommended one once it has closed). */
+export function jobModel(job: AiJob): string {
+  return effectiveModel(settings, job);
+}
+
+/**
+ * Whether a job is on a model that is not closing (speaking: the realtime voice; hearing:
+ * gpt-transcribe). `accountId` is kept for older callers; the choice is the same for every account.
+ */
+export function jobMoved(job: AiJob, _accountId?: string | null): boolean {
+  return jobModel(job) !== AI_JOB_OLD_MODEL[job];
 }
 
 export const moveStats = { moved: 0, rescued: 0 };
@@ -61,12 +86,13 @@ export const moveStats = { moved: 0, rescued: 0 };
 const unavailable = new Map<string, number>();
 const noTemperature = new Set<string>();
 
-/** Calls go out as written (tests whose pretend OpenAI answers by model name). */
 export function __useOldModelsForTests(): void {
-  settings = Object.fromEntries(AI_JOBS.map((j) => [j, { mode: "old", accounts: [] }])) as unknown as ModelMoveSettings;
+  settings = Object.fromEntries(AI_JOBS.map((j) => [j, { model: AI_JOB_OLD_MODEL[j] }])) as unknown as ModelMoveSettings;
+  asWritten = true;
 }
 
 export function __resetModelMoveForTests(): void {
+  asWritten = false;
   settings = defaultModelMove();
   unavailable.clear();
   noTemperature.clear();
@@ -99,24 +125,20 @@ export function jobOf(body: any, declared?: AiJob): AiJob {
   if (declared === "chat" && model === "gpt-4.1-mini") return "phone";
   if (model === "gpt-4o" || model === "gpt-4.1") return "precise"; // a chat's photo answer too
   if (declared) return declared;
-  if (hasImage(body)) return "precise";
-  if (Array.isArray(body?.tools) && body.tools.length) return "chat";
-  return "small";
+  const tools = Array.isArray(body?.tools) && body.tools.length > 0;
+  // A photo sent to a small model is a quick look (product photo, WhatsApp picture), not a document check.
+  if (hasImage(body) && !/mini|luna/.test(model)) return "precise";
+  return tools ? "chat" : "small";
 }
 
-/** The models to try for a call, in order. */
-export function modelChain(body: any, job: AiJob, accountId?: string | null): string[] {
+/** The models to try for a call, in order: the job's model, then its safety nets. */
+export function modelChain(body: any, job: AiJob, _accountId?: string | null): string[] {
   const asked = String(body?.model || "");
+  if (asWritten || !MANAGED.has(asked) || job === "speak" || job === "hear") return [asked];
   const tools = Array.isArray(body?.tools) && body.tools.length > 0;
-  const named = !!OLD_MODEL[asked]; // the code (or AI providers) names the new model itself
-  let next = named ? asked : NEW_MODEL[asked];
-  if (!next) return [asked];
-  if (job === "phone" && !named) next = PHONE_MODEL;
-  if (next === TERRA && tools) next = LUNA;
-  const old = named ? OLD_MODEL[next] : asked;
-  const chain = named || jobMoved(job, accountId) ? [next, old] : [old, next];
-  const spare = SPARE[next] ?? LUNA;
-  return Array.from(new Set([...chain, spare])).filter((m) => !modelClosed(m));
+  const chain = [jobModel(job), AI_JOB_OLD_MODEL[job], recommendedModel(job), SPARE[job] ?? LUNA]
+    .map((m) => (tools ? WITH_TOOLS[m] ?? m : m));
+  return Array.from(new Set(chain)).filter((m) => !modelClosed(m));
 }
 
 /** The call's body with the settings `model` takes. */
@@ -181,9 +203,11 @@ export function rescuingFetch(base: FetchLike | undefined, apiKey: () => unknown
         delete next.top_p;
       } else if (refusesModel(res.status, text)) {
         markUnavailable(body.model, apiKey());
-        // A moved model falls back to the one it replaced; a closing model to its replacement.
-        const chain = modelChain(OLD_MODEL[body.model] || NEW_MODEL[body.model] ? body : { ...body, model: spareOf(body.model) }, "small")
-          .filter((m) => m !== body.model && !isUnavailable(m, apiKey()));
+        // A new model falls back to the one it replaced; a closing model to its replacement.
+        const tools = Array.isArray(body.tools) && body.tools.length > 0;
+        const chain = (NEXT_AFTER_REFUSAL[body.model] ?? [])
+          .map((m) => (tools ? WITH_TOOLS[m] ?? m : m))
+          .filter((m) => m !== body.model && !modelClosed(m) && !isUnavailable(m, apiKey()));
         if (chain[0]) {
           next = bodyFor(chain[0], body);
           console.warn(`[ModelMove] ${body.model} refused (${res.status}) — answered by ${chain[0]}`);
@@ -199,15 +223,10 @@ export function rescuingFetch(base: FetchLike | undefined, apiKey: () => unknown
   };
 }
 
-/** The moved model a spare stands in for (so a refused spare can still try the rest). */
-function spareOf(model: string): string {
-  return Object.keys(SPARE).find((m) => SPARE[m] === model) ?? model;
-}
-
 /** The model a call was really answered by: OpenAI's reply names it (dated for older models). */
 export function billedModel(asked: string, answeredBy: unknown): string {
   const name = typeof answeredBy === "string" ? answeredBy.replace(/-\d{4}-\d{2}-\d{2}$/, "") : "";
   if (!name || name === asked) return asked;
-  const known = new Set<string>([...Object.keys(NEW_MODEL), ...Object.values(NEW_MODEL), ...Object.values(SPARE)]);
+  const known = MANAGED;
   return known.has(name) ? name : asked;
 }

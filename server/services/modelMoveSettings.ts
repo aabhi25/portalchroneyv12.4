@@ -1,5 +1,5 @@
 /**
- * The saved switches for the move to the new OpenAI models (Super Admin › AI providers): one row
+ * The model chosen for each AI job (Super Admin › AI providers › AI models): one row
  * in system_settings, loaded at start-up and looked at again every 30 s, so a change reaches every
  * server process without a restart. Nothing saved = the built-in default.
  */
@@ -26,7 +26,7 @@ export async function saveModelMove(next: unknown): Promise<ModelMoveSettings> {
   const settings = readModelMove(next);
   const value = JSON.stringify(settings);
   await db.insert(systemSettings)
-    .values({ key: KEY, value, isEncrypted: "false", description: "Which jobs use the new OpenAI models" })
+    .values({ key: KEY, value, isEncrypted: "false", description: "The OpenAI model each AI job uses" })
     .onConflictDoUpdate({ target: systemSettings.key, set: { value, isEncrypted: "false", updatedAt: new Date() } });
   setModelMoveSettings(settings);
   return settings;
