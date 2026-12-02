@@ -4904,6 +4904,8 @@ export const masterAiSettings = pgTable("master_ai_settings", {
   fallbackApiKey: text("fallback_api_key"),
   fallbackModel: text("fallback_model").notNull().default("gemini-1.5-flash"),
   masterEnabled: boolean("master_enabled").notNull().default(false),
+  /** Whose OpenAI key pays: "own", "missing" (master for accounts without a key), "all"; null = from master_enabled. */
+  keyMode: text("key_mode"),
   fallbackEnabled: boolean("fallback_enabled").notNull().default(true),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

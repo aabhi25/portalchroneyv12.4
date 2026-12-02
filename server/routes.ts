@@ -10651,61 +10651,78 @@ Return ONLY the refined instruction, nothing else.`
     }
   });
 
-  // SuperAdmin: Get master AI settings
+  // SuperAdmin: Get master AI settings (whose key pays, the master key, the backup provider).
+  // Keys never leave the server: only their last four characters.
+  const masterSettingsResponse = async (settings: Awaited<ReturnType<typeof storage.getMasterAiSettings>>) => {
+    const { keyModeOf } = await import("./services/masterKeySettings");
+    const maskKey = (key: string | null) => key ? `****${key.slice(-4)}` : null;
+    const base = settings ?? {
+      primaryProvider: 'openai', primaryApiKey: null, primaryModel: 'gpt-6-luna',
+      fallbackProvider: 'gemini', fallbackApiKey: null, fallbackModel: 'gemini-2.5-flash',
+      masterEnabled: false, keyMode: null, fallbackEnabled: false,
+    };
+    return {
+      ...base,
+      keyMode: keyModeOf(base),
+      primaryApiKey: maskKey(base.primaryApiKey ?? null),
+      fallbackApiKey: maskKey(base.fallbackApiKey ?? null),
+      hasPrimaryKey: !!base.primaryApiKey,
+      hasFallbackKey: !!base.fallbackApiKey,
+    };
+  };
+
   app.get("/api/super-admin/master-ai-settings", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
-      const settings = await storage.getMasterAiSettings();
-      if (!settings) {
-        return res.json({
-          primaryProvider: 'openai',
-          primaryApiKey: null,
-          primaryModel: 'gpt-4o-mini',
-          fallbackProvider: 'gemini',
-          fallbackApiKey: null,
-          fallbackModel: 'gemini-1.5-flash',
-          masterEnabled: false,
-          fallbackEnabled: true,
-        });
-      }
-      const maskKey = (key: string | null) => key ? `****${key.slice(-4)}` : null;
-      res.json({
-        ...settings,
-        primaryApiKey: maskKey(settings.primaryApiKey),
-        fallbackApiKey: maskKey(settings.fallbackApiKey),
-        hasPrimaryKey: !!settings.primaryApiKey,
-        hasFallbackKey: !!settings.fallbackApiKey,
-      });
+      res.json(await masterSettingsResponse(await storage.getMasterAiSettings()));
     } catch (error: any) {
       console.error('[Master AI Settings] Error fetching:', error);
       res.status(500).json({ error: error.message });
     }
   });
 
-  // SuperAdmin: Update master AI settings
+  // SuperAdmin: Update master AI settings. The master key is an OpenAI key (the model each job uses
+  // is chosen under AI models); keyMode says whose key pays: own / missing / all.
   app.put("/api/super-admin/master-ai-settings", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
-      const { primaryProvider, primaryApiKey, primaryModel, fallbackProvider, fallbackApiKey, fallbackModel, masterEnabled, fallbackEnabled } = req.body;
-      const validProviders = ['openai', 'gemini'];
-      if (primaryProvider && !validProviders.includes(primaryProvider)) {
-        return res.status(400).json({ error: "primaryProvider must be 'openai' or 'gemini'" });
+      const { primaryProvider, primaryApiKey, fallbackProvider, fallbackApiKey, fallbackModel, masterEnabled, fallbackEnabled } = req.body;
+      let { keyMode } = req.body as { keyMode?: string };
+      const { KEY_MODES } = await import("./lib/masterKey");
+      if (primaryProvider && primaryProvider !== 'openai') {
+        return res.status(400).json({ error: "The master key is an OpenAI key" });
       }
-      if (fallbackProvider && !validProviders.includes(fallbackProvider)) {
+      if (fallbackProvider && !['openai', 'gemini'].includes(fallbackProvider)) {
         return res.status(400).json({ error: "fallbackProvider must be 'openai' or 'gemini'" });
       }
+      if (keyMode === undefined && typeof masterEnabled === "boolean") keyMode = masterEnabled ? "all" : "own";
+      if (keyMode !== undefined && !(KEY_MODES as readonly string[]).includes(keyMode)) {
+        return res.status(400).json({ error: "keyMode must be own, missing or all" });
+      }
+      const before = await storage.getMasterAiSettings();
+      const removingKey = primaryApiKey === null || primaryApiKey === '';
+      const willHaveKey = removingKey ? false : !!(primaryApiKey || before?.primaryApiKey);
+      if (keyMode && keyMode !== "own" && !willHaveKey) {
+        return res.status(400).json({ error: "Save the master OpenAI key first" });
+      }
+      const { keyModeOf, loadMasterKey } = await import("./services/masterKeySettings");
+      // Removing the master key puts every account back on its own key.
+      const nextMode = removingKey ? "own" : keyMode;
       await storage.upsertMasterAiSettings({
-        primaryProvider, primaryApiKey, primaryModel,
+        primaryProvider: 'openai', primaryApiKey,
         fallbackProvider, fallbackApiKey, fallbackModel,
-        masterEnabled, fallbackEnabled,
+        ...(nextMode ? { keyMode: nextMode, masterEnabled: nextMode === "all" } : {}),
+        fallbackEnabled,
       });
+      await loadMasterKey();
       const updated = await storage.getMasterAiSettings();
-      const maskKey = (key: string | null) => key ? `****${key.slice(-4)}` : null;
-      res.json({
-        ...updated,
-        primaryApiKey: maskKey(updated?.primaryApiKey ?? null),
-        fallbackApiKey: maskKey(updated?.fallbackApiKey ?? null),
-        hasPrimaryKey: !!updated?.primaryApiKey,
-        hasFallbackKey: !!updated?.fallbackApiKey,
-      });
+      if (keyModeOf(before) !== keyModeOf(updated)) {
+        await recordAuditEventSafely(req, {
+          action: "ai.key_mode_changed",
+          outcome: "success",
+          resourceType: "master_ai_settings",
+          metadata: { from: keyModeOf(before), to: keyModeOf(updated) },
+        });
+      }
+      res.json(await masterSettingsResponse(updated));
     } catch (error: any) {
       console.error('[Master AI Settings] Error updating:', error);
       res.status(500).json({ error: error.message });
@@ -10778,7 +10795,7 @@ Return ONLY the refined instruction, nothing else.`
       };
 
       if (provider === "openai") {
-        const client = createOpenAI({ apiKey });
+        const client = createOpenAI({ apiKey, masterKey: false });
         await client.chat.completions.create({
           model,
           messages: [{ role: "user", content: "Reply with: OK" }],

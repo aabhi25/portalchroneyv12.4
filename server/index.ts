@@ -291,6 +291,9 @@ console.log(`[Boot] AI Chroney server starting — commit=${BUILD_COMMIT} booted
   // Which jobs use the new OpenAI models (Super Admin › AI providers).
   const { startModelMoveSettings } = await import("./services/modelMoveSettings");
   await startModelMoveSettings();
+  // Whose OpenAI key pays (Super Admin › AI providers › Keys).
+  const { startMasterKeySettings } = await import("./services/masterKeySettings");
+  await startMasterKeySettings();
 
   // Monthly AI spend limits: load the enforcement cache and refresh it every 60s.
   const { aiBudgetService } = await import("./services/aiBudgetService");

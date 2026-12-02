@@ -1261,16 +1261,15 @@ export class DatabaseStorage implements IStorage {
     await db.delete(businessAccounts).where(eq(businessAccounts.id, id));
   }
 
+  /** The OpenAI key that pays for this account's calls: its own, or the master key (Super Admin › AI providers › Keys). */
   async getBusinessAccountOpenAIKey(id: string): Promise<string | null> {
-    const masterSettings = await this.getMasterAiSettings();
-    if (masterSettings?.masterEnabled && masterSettings.primaryApiKey) {
-      return masterSettings.primaryApiKey;
-    }
     const [account] = await db
       .select({ openaiApiKey: businessAccounts.openaiApiKey })
       .from(businessAccounts)
       .where(eq(businessAccounts.id, id));
-    return account?.openaiApiKey || null;
+    const own = account?.openaiApiKey || null;
+    const { payingOpenAIKey } = await import('./lib/masterKey');
+    return payingOpenAIKey(own) ?? own;
   }
 
 
@@ -6709,6 +6708,7 @@ export class DatabaseStorage implements IStorage {
     fallbackApiKey?: string | null;
     fallbackModel?: string;
     masterEnabled?: boolean;
+    keyMode?: string;
     fallbackEnabled?: boolean;
   }): Promise<MasterAiSettings> {
     const { encrypt } = await import('./services/encryptionService');

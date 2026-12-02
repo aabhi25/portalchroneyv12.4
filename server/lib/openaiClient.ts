@@ -1,6 +1,7 @@
 import OpenAI, { type ClientOptions } from "openai";
 import { getRequestContext, currentBusinessAccountId, currentRoute, sanitizeId } from "./requestContext";
 import { billedModel, planChatBody, rescuingFetch, type AiJob } from "./modelMove";
+import { payingOpenAIKey } from "./masterKey";
 
 /**
  * Shared OpenAI client factory.
@@ -41,6 +42,12 @@ import { billedModel, planChatBody, rescuingFetch, type AiJob } from "./modelMov
  * Chat calls may be answered by a newer model than the one named at the call site, per job
  * (modelMove.ts); usage is recorded under the model that answered. `job` names the client's job
  * when it can't be told from the call; `modelMove: false` leaves a client's calls exactly as written.
+ *
+ * ── Whose key pays ────────────────────────────────────────────────────────
+ * The key a client was built with is replaced at the moment each call is sent when Super Admin ›
+ * AI providers says the master key pays (masterKey.ts: for accounts without their own key, or for
+ * every account), so a cached client follows a change. `masterKey: false` keeps the key as given
+ * (testing a typed key).
  */
 export const OPENAI_TIMEOUTS = {
   /** Short classification / translation / small JSON outputs. */
@@ -75,13 +82,15 @@ export interface UsageTrackingOptions {
   job?: AiJob;
   /** false: calls are sent exactly as written (the caller picks its own models). Default true. */
   modelMove?: boolean;
+  /** false: the key given is always used, even when the master key pays (testing a typed key). Default true. */
+  masterKey?: boolean;
 }
 
 export type CreateOpenAIOptions = ClientOptions & UsageTrackingOptions;
 
 /** Resolves the options actually handed to the SDK (exported for tests). */
 export function resolveOpenAIOptions(opts: CreateOpenAIOptions = {}): ClientOptions {
-  const { trackUsage: _t, feature: _f, businessAccountId: _b, category: _c, job: _j, modelMove: _m, ...sdkOpts } = opts;
+  const { trackUsage: _t, feature: _f, businessAccountId: _b, category: _c, job: _j, modelMove: _m, masterKey: _k, ...sdkOpts } = opts;
   return {
     ...sdkOpts,
     timeout: sdkOpts.timeout ?? DEFAULT_OPENAI_TIMEOUT_MS,
@@ -101,9 +110,19 @@ export function createOpenAI(opts: CreateOpenAIOptions = {}): OpenAI {
   // Assessment picks its own models (services/answerCheck/ai.ts).
   const movesModels = isOpenAI && opts.modelMove !== false && opts.feature !== "answer_checking";
   const sdkOpts = resolveOpenAIOptions(opts);
-  const client: OpenAI = new OpenAI(movesModels
-    ? { ...sdkOpts, fetch: rescuingFetch(sdkOpts.fetch as any, () => client.apiKey) as any }
-    : sdkOpts);
+  // Whose key pays: worked out again for every call (a change reaches clients built earlier).
+  const followsMasterKey = isOpenAI && opts.masterKey !== false;
+  const writtenKey = typeof sdkOpts.apiKey === "string" ? sdkOpts.apiKey : (process.env.OPENAI_API_KEY || undefined);
+  const payingKey = () => (followsMasterKey ? payingOpenAIKey(writtenKey) : null) || writtenKey;
+  let fetchFn = sdkOpts.fetch as any;
+  if (followsMasterKey) fetchFn = payingKeyFetch(fetchFn, payingKey);
+  if (movesModels) fetchFn = rescuingFetch(fetchFn, payingKey);
+  const firstKey = payingKey();
+  const client: OpenAI = new OpenAI({
+    ...sdkOpts,
+    ...(firstKey ? { apiKey: firstKey } : {}),
+    ...(fetchFn !== sdkOpts.fetch ? { fetch: fetchFn } : {}),
+  });
   // Always instrumented: an opted-out client (trackUsage: false) still goes
   // through the monthly budget check; it just doesn't record usage.
   instrumentClient(client, {
@@ -117,6 +136,23 @@ export function createOpenAI(opts: CreateOpenAIOptions = {}): OpenAI {
     job: opts.job,
   });
   return client;
+}
+
+type FetchLike = (url: any, init?: any) => Promise<Response>;
+
+/** fetch that sends each call with the key that pays now (the client may have been built before a change). */
+function payingKeyFetch(base: FetchLike | undefined, payingKey: () => string | undefined): FetchLike {
+  return (url, init) => {
+    const key = payingKey();
+    if (key) {
+      const headers = new Headers(init?.headers as any);
+      if (headers.get("authorization") !== `Bearer ${key}`) {
+        headers.set("authorization", `Bearer ${key}`);
+        init = { ...init, headers };
+      }
+    }
+    return (base ?? globalThis.fetch)(url, init);
+  };
 }
 
 // ── monthly AI budget (block mode) ───────────────────────────────────────────

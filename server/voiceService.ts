@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { payingOpenAIKey } from "./lib/masterKey";
 import { aiTools } from './aiTools';
 import { ToolExecutionService } from './services/toolExecutionService';
 import { conversationMemory } from './conversationMemory';
@@ -49,7 +50,7 @@ export class VoiceService {
     });
     this.conversationId = conversation.id;
 
-    const apiKey = config.openaiApiKey || process.env.OPENAI_API_KEY;
+    const apiKey = payingOpenAIKey(config.openaiApiKey || process.env.OPENAI_API_KEY);
     if (!apiKey) {
       throw new Error('OpenAI API key not configured');
     }

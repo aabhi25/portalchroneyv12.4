@@ -1,4 +1,5 @@
 import { fetchWithTimeout, LONG_FETCH_TIMEOUT_MS } from "../lib/fetchWithTimeout";
+import { payingOpenAIKey } from "../lib/masterKey";
 import OpenAI from 'openai';
 import { toFile } from 'openai';
 import { GoogleGenAI } from '@google/genai';
@@ -37,7 +38,8 @@ export class OpenAIImageProvider implements ImageGenerationProvider {
 
   constructor(apiKey: string) {
     this.client = new OpenAI({
-      apiKey,
+      // Whose key pays (Super Admin › AI providers › Keys).
+      apiKey: payingOpenAIKey(apiKey) ?? apiKey,
       timeout: 60000,
     });
   }
