@@ -10661,9 +10661,13 @@ Return ONLY the refined instruction, nothing else.`
       fallbackProvider: 'gemini', fallbackApiKey: null, fallbackModel: 'gemini-2.5-flash',
       masterEnabled: false, keyMode: null, fallbackEnabled: false,
     };
+    const { liveGeminiModel } = await import("./lib/masterKey");
     return {
       ...base,
       keyMode: keyModeOf(base),
+      // The backup is on only with a key; a retired Gemini model reads as the one that answers.
+      fallbackEnabled: !!(base.fallbackEnabled && base.fallbackApiKey),
+      fallbackModel: base.fallbackProvider === "openai" ? base.fallbackModel : liveGeminiModel(base.fallbackModel),
       primaryApiKey: maskKey(base.primaryApiKey ?? null),
       fallbackApiKey: maskKey(base.fallbackApiKey ?? null),
       hasPrimaryKey: !!base.primaryApiKey,
@@ -10703,6 +10707,11 @@ Return ONLY the refined instruction, nothing else.`
       if (keyMode && keyMode !== "own" && !willHaveKey) {
         return res.status(400).json({ error: "Save the master OpenAI key first" });
       }
+      const removingBackupKey = fallbackApiKey === null || fallbackApiKey === '';
+      const backupWillHaveKey = removingBackupKey ? false : !!(fallbackApiKey || before?.fallbackApiKey);
+      if (fallbackEnabled === true && !backupWillHaveKey) {
+        return res.status(400).json({ error: "Save the backup key first" });
+      }
       const { keyModeOf, loadMasterKey } = await import("./services/masterKeySettings");
       // Removing the master key puts every account back on its own key.
       const nextMode = removingKey ? "own" : keyMode;
@@ -10710,7 +10719,8 @@ Return ONLY the refined instruction, nothing else.`
         primaryProvider: 'openai', primaryApiKey,
         fallbackProvider, fallbackApiKey, fallbackModel,
         ...(nextMode ? { keyMode: nextMode, masterEnabled: nextMode === "all" } : {}),
-        fallbackEnabled,
+        // Removing the backup key switches the backup off.
+        fallbackEnabled: removingBackupKey ? false : fallbackEnabled,
       });
       await loadMasterKey();
       const updated = await storage.getMasterAiSettings();

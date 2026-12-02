@@ -35,8 +35,29 @@ export function payingOpenAIKey(accountKey: string | null | undefined): string |
   return !key || key === serverKey() ? masterKey : key;
 }
 
+// ── the backup for chat replies ─────────────────────────────────────────────
+
+export interface BackupProvider { provider: "gemini" | "openai"; key: string; model: string; /** Tests only. */ url?: string }
+let backup: BackupProvider | null = null;
+
+/** On only with a key; null switches it off. */
+export function setBackupProvider(next: BackupProvider | null): void {
+  backup = next && next.key.trim() ? { ...next, key: next.key.trim() } : null;
+}
+
+export function getBackupProvider(): BackupProvider | null {
+  return backup;
+}
+
+/** Google retired the Gemini 1.5 models: a backup saved with one answers with 2.5 Flash. */
+export function liveGeminiModel(model: string | null | undefined): string {
+  const m = (model || "").trim();
+  return !m || /^gemini-1\./.test(m) ? "gemini-2.5-flash" : m;
+}
+
 /** Tests only. */
 export function __resetMasterKeyForTests(): void {
   mode = "own";
   masterKey = null;
+  backup = null;
 }

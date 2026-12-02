@@ -620,37 +620,6 @@ export class LlamaService {
     return result;
   }
 
-  private async callWithFallback<T>(
-    primaryFn: (client: OpenAI, model: string) => Promise<T>,
-    primaryApiKey: string,
-    primaryProvider: string,
-    primaryModel: string
-  ): Promise<T> {
-    try {
-      const client = this.getProviderClient(primaryProvider, primaryApiKey);
-      return await primaryFn(client, primaryModel);
-    } catch (err: any) {
-      const isRetryable = err?.status === 401 || err?.status === 429 || err?.status === 503 || err?.status === 500;
-      if (!isRetryable) throw err;
-      try {
-        const { storage } = await import('./storage');
-        const masterSettings = await storage.getMasterAiSettings();
-        if (masterSettings?.fallbackEnabled && masterSettings.fallbackApiKey) {
-          const fallbackProvider = masterSettings.fallbackProvider || 'gemini';
-          console.warn(`[AI Fallback] Primary (${primaryProvider}) failed (${err?.status}), retrying with ${fallbackProvider}`);
-          const fallbackClient = this.getProviderClient(fallbackProvider, masterSettings.fallbackApiKey);
-          const fallbackModel = masterSettings.fallbackModel || 'gemini-1.5-flash';
-          return await primaryFn(fallbackClient, fallbackModel);
-        }
-      } catch (fallbackErr: any) {
-        console.error('[AI Fallback] Fallback also failed:', fallbackErr?.message);
-        throw err; // throw original error so client sees the root cause
-      }
-      throw err;
-    }
-  }
-
-
   /**
    * Decide tool_choice for a model call. When `forcedFirstToolName` is set and
    * that tool is actually present, force that specific function (not 'required')
@@ -951,22 +920,18 @@ SCRIPT RULE (CRITICAL - check this before responding):
     // Add language override as the LAST message before sending (GPT weights final messages more heavily)
     messages.push({ role: 'system', content: finalOverride });
 
-    // withoutUsageTracking: logged below via aiUsageLogger.logChatUsage
-    const response = await this.callWithFallback(
-      async (client, model) => withoutUsageTracking(() => client.chat.completions.create({
-        model,
-        messages: messages,
-        tools: tools.length > 0 ? tools : undefined,
-        tool_choice: this.resolveToolChoice(tools, forcedFirstToolName),
-        ...(this.isThinkingModel(model) ? {} : { temperature: 0.7 }),
-        max_tokens: 1000,
-      }, {
-        timeout: 30000,
-      })),
-      effectiveApiKey,
-      primaryProvider,
-      primaryModel
-    );
+    // withoutUsageTracking: logged below via aiUsageLogger.logChatUsage. A reply OpenAI can't give
+    // (key, quota, outage) is answered by the backup provider inside createOpenAI (openaiClient.ts).
+    const response = await withoutUsageTracking(() => openai.chat.completions.create({
+      model: primaryModel,
+      messages: messages,
+      tools: tools.length > 0 ? tools : undefined,
+      tool_choice: this.resolveToolChoice(tools, forcedFirstToolName),
+      ...(this.isThinkingModel(primaryModel) ? {} : { temperature: 0.7 }),
+      max_tokens: 1000,
+    }, {
+      timeout: 30000,
+    }));
 
     // Log AI usage (fire-and-forget)
     if (businessAccountId) {

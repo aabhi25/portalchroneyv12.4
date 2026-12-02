@@ -1,7 +1,7 @@
 import OpenAI, { type ClientOptions } from "openai";
 import { getRequestContext, currentBusinessAccountId, currentRoute, sanitizeId } from "./requestContext";
-import { billedModel, planChatBody, rescuingFetch, type AiJob } from "./modelMove";
-import { payingOpenAIKey } from "./masterKey";
+import { billedModel, jobOf, planChatBody, rescuingFetch, type AiJob } from "./modelMove";
+import { getBackupProvider, payingOpenAIKey } from "./masterKey";
 
 /**
  * Shared OpenAI client factory.
@@ -48,6 +48,12 @@ import { payingOpenAIKey } from "./masterKey";
  * AI providers says the master key pays (masterKey.ts: for accounts without their own key, or for
  * every account), so a cached client follows a change. `masterKey: false` keeps the key as given
  * (testing a typed key).
+ *
+ * ── The backup for chat replies ───────────────────────────────────────────
+ * A chat reply (job "chat": website, WhatsApp, Instagram, Facebook; streamed or not) that OpenAI
+ * refuses for the key (401), a used-up quota or rate limit (429), an outage (5xx) or no answer at
+ * all is sent once more to the backup provider when one is switched on (masterKey.ts), Gemini's
+ * OpenAI-compatible endpoint by default. The caller sees the backup's answer as if OpenAI gave it.
  */
 export const OPENAI_TIMEOUTS = {
   /** Short classification / translation / small JSON outputs. */
@@ -117,6 +123,7 @@ export function createOpenAI(opts: CreateOpenAIOptions = {}): OpenAI {
   let fetchFn = sdkOpts.fetch as any;
   if (followsMasterKey) fetchFn = payingKeyFetch(fetchFn, payingKey);
   if (movesModels) fetchFn = rescuingFetch(fetchFn, payingKey);
+  if (movesModels) fetchFn = backupFetch(fetchFn);
   const firstKey = payingKey();
   const client: OpenAI = new OpenAI({
     ...sdkOpts,
@@ -136,6 +143,86 @@ export function createOpenAI(opts: CreateOpenAIOptions = {}): OpenAI {
     job: opts.job,
   });
   return client;
+}
+
+/** Internal header naming a call's job for backupFetch (removed before the call leaves). */
+const JOB_HEADER = "x-chroney-ai-job";
+/** Statuses a backup can answer: key refused, quota or rate limit, OpenAI down. */
+const BACKUP_STATUSES = new Set([401, 429, 500, 502, 503, 504]);
+const BACKUP_URL: Record<string, string> = {
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+  openai: "https://api.openai.com/v1/chat/completions",
+};
+export const backupStats = { used: 0, failed: 0 };
+
+/** The call's body as the backup provider takes it (Gemini 400s on OpenAI-only settings). */
+export function backupBody(body: any, model: string, provider: string): any {
+  const b: any = { ...body, model };
+  if (provider === "gemini") {
+    if (b.max_completion_tokens !== undefined && b.max_tokens === undefined) b.max_tokens = b.max_completion_tokens;
+    for (const k of ["max_completion_tokens", "reasoning_effort", "stream_options", "store", "metadata", "prompt_cache_key", "service_tier", "parallel_tool_calls", "user", "verbosity"]) delete b[k];
+    // Gemini 2.5+ think, and refuse a temperature other than 1.
+    if (/gemini-(2\.[5-9]|[3-9])/.test(model)) delete b.temperature;
+  }
+  return b;
+}
+
+/** fetch that sends a failed chat reply once more to the backup provider. */
+function backupFetch(base: FetchLike | undefined): FetchLike {
+  const go: FetchLike = (url, init) => (base ?? globalThis.fetch)(url, init);
+  return async (url, init) => {
+    let job: string | null = null;
+    if (init?.headers) {
+      const headers = new Headers(init.headers as any);
+      job = headers.get(JOB_HEADER);
+      if (job) {
+        headers.delete(JOB_HEADER);
+        init = { ...init, headers };
+      }
+    }
+    const backup = job === "chat" && /\/chat\/completions(\?|$)/.test(String(url)) && typeof init?.body === "string" ? getBackupProvider() : null;
+    if (!backup) return go(url, init);
+    let failure: string;
+    try {
+      const res = await go(url, init);
+      if (res.ok || !BACKUP_STATUSES.has(res.status)) return res;
+      failure = String(res.status);
+      // Keep the original answer for the caller if the backup can't help.
+      try {
+        const answered = await sendToBackup(backup, init, failure);
+        if (answered) return answered;
+      } catch { /* fall through */ }
+      return res;
+    } catch (err: any) {
+      if (err?.name === "AbortError" || init?.signal?.aborted) throw err;
+      failure = err?.code || err?.message || "no answer";
+      const answered = await sendToBackup(backup, init, failure).catch(() => null);
+      if (answered) return answered;
+      throw err;
+    }
+  };
+}
+
+async function sendToBackup(backup: { provider: string; key: string; model: string; url?: string }, init: any, failure: string): Promise<Response | null> {
+  let body: any;
+  try { body = JSON.parse(init.body); } catch { return null; }
+  const headers = new Headers(init.headers as any);
+  headers.set("authorization", `Bearer ${backup.key}`);
+  for (const h of Array.from(headers.keys())) if (/^(openai-|x-stainless)/i.test(h)) headers.delete(h);
+  console.warn(`[AI Backup] chat reply failed at OpenAI (${failure}) — answered by ${backup.provider} ${backup.model}`);
+  const res = await (globalThis.fetch)(backup.url ?? BACKUP_URL[backup.provider] ?? BACKUP_URL.gemini, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(backupBody(body, backup.model, backup.provider)),
+    signal: init.signal,
+  });
+  if (res.ok) {
+    backupStats.used++;
+    return res;
+  }
+  backupStats.failed++;
+  console.error(`[AI Backup] ${backup.provider} also failed (${res.status}): ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  return null;
 }
 
 type FetchLike = (url: any, init?: any) => Promise<Response>;
@@ -310,7 +397,7 @@ function patchCreate(resource: any, api: Api, cfg: InstrumentConfig, apiKey?: ()
         job: cfg.job,
         accountId: sanitizeId(cfg.businessAccountId) ?? currentBusinessAccountId(),
         apiKey: apiKey?.(),
-      }), options)
+      }), { ...options, headers: { ...(options?.headers || {}), [JOB_HEADER]: jobOf(body, cfg.job) } })
     : send;
   resource.create = function budgetedCreate(this: unknown, body: any, options?: any) {
     const guard = budgetGuard;

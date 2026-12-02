@@ -1,9 +1,10 @@
 /**
- * Loads whose OpenAI key pays (master_ai_settings.key_mode + the master key) into
+ * Loads whose OpenAI key pays (master_ai_settings.key_mode + the master key) and the backup for
+ * chat replies into
  * server/lib/masterKey.ts at start-up, every 30 s and right after a change, so every server
  * process follows a change without a restart.
  */
-import { setMasterKeyState, type KeyMode, KEY_MODES } from "../lib/masterKey";
+import { liveGeminiModel, setBackupProvider, setMasterKeyState, type KeyMode, KEY_MODES } from "../lib/masterKey";
 
 const REFRESH_MS = 30_000;
 
@@ -17,6 +18,10 @@ export async function loadMasterKey(): Promise<void> {
   const { storage } = await import("../storage");
   const row = await storage.getMasterAiSettings();
   setMasterKeyState({ mode: keyModeOf(row), key: row?.primaryApiKey ?? null });
+  const provider = row?.fallbackProvider === "openai" ? "openai" : "gemini";
+  setBackupProvider(row?.fallbackEnabled && row.fallbackApiKey
+    ? { provider, key: row.fallbackApiKey, model: provider === "gemini" ? liveGeminiModel(row.fallbackModel) : (row.fallbackModel || "gpt-6-luna") }
+    : null);
 }
 
 export async function startMasterKeySettings(): Promise<void> {
