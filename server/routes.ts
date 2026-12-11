@@ -13226,7 +13226,6 @@ Return ONLY the refined instruction, nothing else.`
         leads,
         from: typeof body.from === "string" ? body.from : null,
         to: typeof body.to === "string" ? body.to : null,
-        description: typeof body.description === "string" ? body.description.slice(0, 300) : "",
       });
       if (!out) return res.status(404).json({ error: "Account group not found" });
       res.setHeader("Content-Type", out.contentType);

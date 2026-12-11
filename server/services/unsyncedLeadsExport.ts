@@ -75,30 +75,20 @@ const WEIGHT: Record<ExportColumn, number> = {
   nextStep: 2, account: 1.2, channel: 0.8, date: 1.1, status: 1.1, error: 1.6, topics: 1.4,
 };
 
-function pdfFile(groupName: string, description: string, columns: ExportColumn[], rows: UnsyncedLeadRow[], stories: Map<string, StoryBits>): Buffer {
+function pdfFile(columns: ExportColumn[], rows: UnsyncedLeadRow[], stories: Map<string, StoryBits>): Buffer {
   const doc = new jsPDF({ orientation: "landscape" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const usable = pageWidth - 20;
-
-  doc.setFontSize(18);
-  doc.setTextColor(88, 28, 135);
-  doc.text("Unsynced leads", 10, 16);
-  doc.setFontSize(10);
-  doc.setTextColor(60);
-  doc.text(pdfText(groupName), 10, 23);
-  doc.setTextColor(110);
-  const generated = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
-  const lines = doc.splitTextToSize(pdfText(`${rows.length} lead${rows.length === 1 ? "" : "s"} - ${description} - made ${generated}`), usable) as string[];
-  doc.text(lines, 10, 29);
 
   const total = columns.reduce((n, c) => n + WEIGHT[c], 0);
   const columnStyles: Record<number, { cellWidth: number }> = {};
   columns.forEach((c, i) => { columnStyles[i] = { cellWidth: (usable * WEIGHT[c]) / total }; });
 
   autoTable(doc, {
-    startY: 29 + lines.length * 4.5 + 3,
-    margin: { left: 10, right: 10, bottom: 14 },
+    // No title or heading lines: the table starts at the top of the first page.
+    startY: 10,
+    margin: { top: 10, left: 10, right: 10, bottom: 14 },
     head: [columns.map(c => EXPORT_COLUMN_LABEL[c])],
     body: rows.map(r => columns.map(c => pdfText(cell(c, r, stories.get(`${r.channel}:${r.id}`))) || "-")),
     headStyles: { fillColor: [88, 28, 135], fontSize: 8 },
@@ -115,6 +105,26 @@ function pdfFile(groupName: string, description: string, columns: ExportColumn[]
     },
   });
   return Buffer.from(doc.output("arraybuffer") as ArrayBuffer);
+}
+
+/** Day as 05-12-2026 in India time. */
+function indiaDay(d: Date): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return `${p.day}-${p.month}-${p.year}`;
+}
+
+/**
+ * "05-12-2026_to_11-12-2026" for the file name: the page's date range (its end is the start of the
+ * next day, so one millisecond earlier is the last day); for all time, the oldest and newest lead.
+ */
+export function fileDates(from: string | null, to: string | null, rows: { createdAt: string | null }[]): string {
+  const valid = (v: string | null) => (v && !Number.isNaN(new Date(v).getTime()) ? new Date(v) : null);
+  const times = rows.map(r => valid(r.createdAt)).filter((d): d is Date => !!d).map(d => d.getTime());
+  const start = valid(from) ?? (times.length ? new Date(Math.min(...times)) : new Date());
+  const endExclusive = valid(to);
+  const end = endExclusive ? new Date(endExclusive.getTime() - 1) : (times.length ? new Date(Math.max(...times)) : new Date());
+  return `${indiaDay(start)}_to_${indiaDay(end)}`;
 }
 
 export async function buildUnsyncedLeadsFile(groupId: string, req: UnsyncedExportRequest): Promise<{ file: Buffer; contentType: string; fileName: string } | null> {
@@ -145,10 +155,9 @@ export async function buildUnsyncedLeadsFile(groupId: string, req: UnsyncedExpor
     }
   }
 
-  const slug = group.name.replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "group";
-  const day = new Date().toISOString().slice(0, 10);
+  const fileBase = `lead_${fileDates(req.from, req.to, picked)}`;
   if (req.format === "csv") {
-    return { file: csvFile(req.columns, picked, stories), contentType: "text/csv; charset=utf-8", fileName: `unsynced-leads-${slug}-${day}.csv` };
+    return { file: csvFile(req.columns, picked, stories), contentType: "text/csv; charset=utf-8", fileName: `${fileBase}.csv` };
   }
-  return { file: pdfFile(group.name, req.description, req.columns, picked, stories), contentType: "application/pdf", fileName: `unsynced-leads-${slug}-${day}.pdf` };
+  return { file: pdfFile(req.columns, picked, stories), contentType: "application/pdf", fileName: `${fileBase}.pdf` };
 }

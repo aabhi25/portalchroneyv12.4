@@ -58,7 +58,7 @@ function loadSaved(): Saved {
 }
 
 export function UnsyncedLeadsDownload({
-  open, onClose, groupId, rows, from, to, filterText, readCourses,
+  open, onClose, groupId, rows, from, to, readCourses,
 }: {
   open: boolean;
   onClose: () => void;
@@ -67,8 +67,6 @@ export function UnsyncedLeadsDownload({
   rows: DownloadRow[];
   from: string | null;
   to: string | null;
-  /** The page's filters in words, e.g. "Last 7 days, Hot only". */
-  filterText: string;
   /** Reads the course (AI) for these leads, calling back as each batch finishes. */
   readCourses: (leads: { channel: DownloadRow["channel"]; id: string }[], onDone: (n: number) => void) => Promise<void>;
 }) {
@@ -111,14 +109,12 @@ export function UnsyncedLeadsDownload({
         });
       }
       setBusy("Making the file…");
-      const howMany = saved.howMany === "top" ? `Top ${saved.top}` : "All";
       const body: UnsyncedExportRequest = {
         format: saved.format,
         columns,
         leads: picked.map(r => ({ channel: r.channel, id: r.id })),
         from,
         to,
-        description: [filterText, `${howMany}, ${saved.order === "hottest" ? "hottest first" : "newest first"}`].filter(Boolean).join(" - "),
       };
       const res = await fetch(`/api/super-admin/account-groups/${groupId}/unsynced-leads/export`, {
         method: "POST",
@@ -127,7 +123,7 @@ export function UnsyncedLeadsDownload({
         credentials: "include",
       });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "Could not make the file");
-      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `unsynced-leads.${saved.format}`;
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `lead.${saved.format}`;
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url;

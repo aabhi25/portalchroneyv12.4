@@ -43,8 +43,6 @@ export interface UnsyncedExportRequest {
   /** Same time window as the page, so the server finds the same rows. ISO times or null. */
   from: string | null;
   to: string | null;
-  /** Lines printed under the PDF title, e.g. "Last 7 days · Hot only · Top 50, hottest first". */
-  description: string;
 }
 
 /** Why a lead isn't in LeadSquared (server/services/groupUnsyncedLeads.ts reasonFor). */

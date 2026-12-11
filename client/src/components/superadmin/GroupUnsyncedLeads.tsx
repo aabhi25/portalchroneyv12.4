@@ -288,14 +288,6 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
     score: (courses.get(keyOf(r))?.score || r.score)?.score ?? null,
     courseRead: r.courseByAi || courses.has(keyOf(r)),
   })), [rows, courses]);
-  const filterText = [
-    RANGES.find(x => x.key === range)?.label,
-    account !== "all" ? data?.accounts.find(a => a.businessAccountId === account)?.name : null,
-    channel !== "all" ? (channel === "whatsapp" ? "WhatsApp" : "Website") : null,
-    reason !== "all" ? REASONS[reason as Reason]?.label : null,
-    temperature !== "all" ? `${temperature[0].toUpperCase()}${temperature.slice(1)} only` : null,
-    search.trim() ? `Search "${search.trim()}"` : null,
-  ].filter(Boolean).join(", ");
 
   const accountOptions = useMemo(() => [
     { value: "all", label: "All accounts" },
@@ -485,7 +477,6 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
         rows={downloadRows}
         from={from}
         to={to}
-        filterText={filterText}
         readCourses={(leads, onDone) => readCourses(leads, onDone)}
       />
       <ChatDialog groupId={groupId} row={chatRow} course={chatRow ? courseOf(chatRow) : null} score={chatRow ? scoreOf(chatRow) : null} onClose={() => setChatRow(null)} />
