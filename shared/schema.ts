@@ -362,6 +362,7 @@ export const users = pgTable("users", {
   businessAccountId: varchar("business_account_id").references(() => businessAccounts.id, { onDelete: "cascade" }), // null for super admins, group and agency logins
   accountRole: text("account_role").notNull().default("owner"), // business logins: 'owner' (the main login) | 'member' (extra login, same access)
   lastLoginAt: timestamp("last_login_at"),
+  disabledAt: timestamp("disabled_at"), // set = login switched off (can't log in, sessions refused); null = active
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
   index("users_business_account_idx").on(table.businessAccountId),

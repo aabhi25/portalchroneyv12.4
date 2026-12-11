@@ -540,6 +540,13 @@
       "when": 1796201611475,
       "tag": "0076_master_key_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796991322790,
+      "tag": "0077_user_disabled",
+      "breakpoints": true
     }
   ]
 }

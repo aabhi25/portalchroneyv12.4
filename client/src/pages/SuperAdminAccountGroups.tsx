@@ -139,11 +139,14 @@ interface GroupAdmin {
   assignedAt: string;
   userCreatedAt: string;
   lastLoginAt: string | null;
+  active: boolean;
+  disabledAt: string | null;
 }
 
 interface GroupAdminUser {
   id: string;
   username: string;
+  active?: boolean;
 }
 
 /** Account groups: all of them, or (with groupId) just that one group, shown on its own page. */
@@ -178,6 +181,7 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
   const [createdAdminCredentials, setCreatedAdminCredentials] = useState<{ username: string; tempPassword: string } | null>(null);
   const [resetPasswordAdmin, setResetPasswordAdmin] = useState<{ userId: string; username: string } | null>(null);
   const [renameAdmin, setRenameAdmin] = useState<{ userId: string; username: string } | null>(null);
+  const [deactivateAdmin, setDeactivateAdmin] = useState<{ userId: string; username: string } | null>(null);
   const [renameUsername, setRenameUsername] = useState("");
   const [resetPassword, setResetPassword] = useState("");
 
@@ -481,6 +485,23 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
     onSuccess: () => {
       refetchAdmins();
       toast({ title: "Permissions Updated", description: "Admin permissions have been updated" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const setGroupAdminActiveMutation = useMutation({
+    mutationFn: async (data: { userId: string; username: string; active: boolean }) => {
+      return await apiRequest("PUT", `/api/super-admin/group-admin-users/${data.userId}/active`, { active: data.active });
+    },
+    onSuccess: (_data, vars) => {
+      refetchAdmins();
+      setDeactivateAdmin(null);
+      toast({
+        title: vars.active ? "Login switched on" : "Login switched off",
+        description: vars.active ? `${vars.username} can log in again.` : `${vars.username} has been signed out and can't log in.`,
+      });
     },
     onError: (error: Error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -1121,13 +1142,18 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
               ) : (
                 <div className="space-y-3">
                   {groupAdmins.map(admin => (
-                    <Card key={admin.userId}>
+                    <Card key={admin.userId} className={admin.active ? undefined : "bg-muted/40"}>
                       <CardContent className="py-3 px-4">
                         <div className="flex justify-between items-start">
-                          <div className="flex-1">
+                          <div className={admin.active ? "flex-1" : "flex-1 opacity-70"}>
                             <div className="font-medium flex items-center gap-2">
                               <Shield className="w-4 h-4" />
                               {admin.username}
+                              {admin.active ? (
+                                <Badge variant="outline" className="text-[10px] font-normal border-green-300 text-green-700 bg-green-50">Active</Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] font-normal border-red-300 text-red-700 bg-red-50">Inactive</Badge>
+                              )}
                             </div>
                             <div className="flex gap-4 mt-1 text-xs text-muted-foreground">
                               <span className="flex items-center gap-1">
@@ -1177,9 +1203,31 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
                                 </button>
                               ))}
                             </div>
-                            <p className="text-[11px] text-muted-foreground mt-1">Click a permission to turn it on or off.</p>
+                            <p className="text-[11px] text-muted-foreground mt-1">
+                              {admin.active
+                                ? "Click a permission to turn it on or off."
+                                : `Can't log in${admin.disabledAt ? ` since ${format(new Date(admin.disabledAt), "MMM d, yyyy")}` : ""}. Permissions are kept for when you switch them back on.`}
+                            </p>
                           </div>
-                          <div className="flex gap-1">
+                          <div className="flex gap-1 items-center">
+                            <label
+                              className="flex items-center gap-1.5 mr-2 text-xs text-muted-foreground cursor-pointer"
+                              title={admin.active ? "Switch off this login" : "Switch this login back on"}
+                            >
+                              <Switch
+                                checked={admin.active}
+                                disabled={setGroupAdminActiveMutation.isPending}
+                                onCheckedChange={(on) => {
+                                  if (on) {
+                                    setGroupAdminActiveMutation.mutate({ userId: admin.userId, username: admin.username, active: true });
+                                  } else {
+                                    setDeactivateAdmin({ userId: admin.userId, username: admin.username });
+                                  }
+                                }}
+                                aria-label={`${admin.username} can log in`}
+                              />
+                              Can log in
+                            </label>
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1224,6 +1272,30 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={!!deactivateAdmin} onOpenChange={(open) => { if (!open) setDeactivateAdmin(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Switch off {deactivateAdmin?.username}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They'll be signed out now and won't be able to log in, in any group, until you switch them back on. Their permissions and groups stay as they are.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={setGroupAdminActiveMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={setGroupAdminActiveMutation.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                if (deactivateAdmin) setGroupAdminActiveMutation.mutate({ ...deactivateAdmin, active: false });
+              }}
+            >
+              {setGroupAdminActiveMutation.isPending ? "Switching off…" : "Switch off"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={isAddAdminDialogOpen} onOpenChange={setIsAddAdminDialogOpen}>
         <DialogContent>
           <DialogHeader>
@@ -1243,7 +1315,7 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
                   {groupAdminUsers
                     .filter(u => !groupAdmins.some(a => a.userId === u.id))
                     .map(user => (
-                      <SelectItem key={user.id} value={user.id}>{user.username}</SelectItem>
+                      <SelectItem key={user.id} value={user.id}>{user.username}{user.active === false ? " (switched off)" : ""}</SelectItem>
                     ))}
                 </SelectContent>
               </Select>

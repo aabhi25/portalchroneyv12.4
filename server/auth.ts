@@ -60,7 +60,9 @@ export async function validateSession(sessionToken: string) {
     .limit(1);
 
   if (!user) return null;
-  
+  // A switched-off login is signed out straight away, whatever sessions it still holds.
+  if (user.disabledAt) return null;
+
   return {
     ...user,
     activeBusinessAccountId: session.activeBusinessAccountId || user.businessAccountId,
@@ -77,6 +79,11 @@ export async function updateSessionActiveAccount(sessionToken: string, activeBus
 
 export async function deleteSession(sessionToken: string): Promise<void> {
   await db.delete(sessions).where(eq(sessions.sessionToken, sessionToken));
+}
+
+/** Ends every session of a login (used when the login is switched off). */
+export async function deleteUserSessions(userId: string): Promise<void> {
+  await db.delete(sessions).where(eq(sessions.userId, userId));
 }
 
 // Extend Express Request type to include user info

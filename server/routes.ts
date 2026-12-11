@@ -36,6 +36,7 @@ import {
   createSession,
   validateSession,
   deleteSession,
+  deleteUserSessions,
   requireAuth,
   requireRole,
   requireBusinessAccount,
@@ -8901,6 +8902,22 @@ If you cannot determine the category or the image doesn't match any category, re
         return res.status(401).json({ error: "Invalid credentials" });
       }
 
+      // A login a super admin has switched off can't sign in (checked after the password, so
+      // a wrong password still reads "Invalid credentials").
+      if (user.disabledAt) {
+        await recordAuditEventSafely(req, {
+          action: "auth.login",
+          outcome: "denied",
+          actorUserId: user.id,
+          actorUsername: user.username,
+          actorRole: user.role,
+          businessAccountId: user.businessAccountId,
+          resourceType: "session",
+          metadata: { reason: "login_switched_off" },
+        });
+        return res.status(403).json({ error: "This login has been switched off. Ask your administrator." });
+      }
+
       // Check if business account is active (for business users only)
       if (user.role === "business_user" && user.businessAccountId) {
         const businessAccount = await storage.getBusinessAccount(user.businessAccountId);
@@ -12305,6 +12322,7 @@ Return ONLY the refined instruction, nothing else.`
           assignedAt: accountGroupAdmins.createdAt,
           userCreatedAt: users.createdAt,
           lastLoginAt: users.lastLoginAt,
+          disabledAt: users.disabledAt,
         })
         .from(accountGroupAdmins)
         .innerJoin(users, eq(accountGroupAdmins.userId, users.id))
@@ -12323,6 +12341,8 @@ Return ONLY the refined instruction, nothing else.`
           assignedAt: a.assignedAt,
           userCreatedAt: a.userCreatedAt,
           lastLoginAt: a.lastLoginAt,
+          active: !a.disabledAt,
+          disabledAt: a.disabledAt,
         })),
       });
     } catch (error: any) {
@@ -12339,11 +12359,12 @@ Return ONLY the refined instruction, nothing else.`
         .select({
           id: users.id,
           username: users.username,
+          disabledAt: users.disabledAt,
         })
         .from(users)
         .where(eq(users.role, "account_group_admin"));
       
-      res.json({ users: adminUsers });
+      res.json({ users: adminUsers.map(u => ({ id: u.id, username: u.username, active: !u.disabledAt })) });
     } catch (error: any) {
       console.error('[SuperAdmin Group Admins] Error listing users:', error);
       res.status(500).json({ error: error.message });
@@ -13523,6 +13544,49 @@ Return ONLY the refined instruction, nothing else.`
   });
 
   // SuperAdmin: Reset password for a group admin user
+  // SuperAdmin: switch a group admin login off (can't log in, signed out now) or on again.
+  // Permissions and group assignments are left as they are.
+  app.put("/api/super-admin/group-admin-users/:userId/active", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const { userId } = req.params;
+      const { active } = req.body ?? {};
+      if (typeof active !== "boolean") {
+        return res.status(400).json({ error: "active must be true or false" });
+      }
+
+      const [user] = await db.select().from(users).where(eq(users.id, userId));
+      if (!user) {
+        return res.status(404).json({ error: "User not found" });
+      }
+      if (user.role !== "account_group_admin") {
+        return res.status(400).json({ error: "Only group admin logins can be switched off here" });
+      }
+
+      const wasActive = !user.disabledAt;
+      if (wasActive !== active) {
+        await db.update(users).set({ disabledAt: active ? null : new Date() }).where(eq(users.id, userId));
+        if (!active) {
+          await deleteUserSessions(userId);
+        }
+        await recordAuditEventSafely(req, {
+          action: active ? "user.login.enabled" : "user.login.disabled",
+          outcome: "success",
+          actorUserId: req.user!.id,
+          actorUsername: req.user!.username,
+          actorRole: req.user!.role,
+          resourceType: "user",
+          resourceId: userId,
+          metadata: { username: user.username },
+        });
+      }
+
+      res.json({ success: true, active });
+    } catch (error: any) {
+      console.error('[SuperAdmin Group Admins] Error switching login:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/super-admin/group-admin-users/:userId/reset-password", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
       const { userId } = req.params;
