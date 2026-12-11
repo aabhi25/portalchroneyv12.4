@@ -43,7 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { DataRetentionDialog } from "@/components/DataRetentionDialog";
-import { Plus, Pencil, Timer, Link2, Unlink, Trash2, Building2, Crown, Search, X, Check, Shield, BarChart3, Users, MessageSquare, Contact, Package, FileQuestion, Calendar, KeyRound, Clock, GraduationCap, RefreshCw, ChevronDown, ChevronRight, AlertCircle, CheckCircle2, Loader2, MoreVertical } from "lucide-react";
+import { Plus, Pencil, Timer, Link2, Unlink, Trash2, Building2, Crown, Search, X, Check, Shield, BarChart3, Users, MessageSquare, Contact, Package, FileQuestion, Calendar, KeyRound, Clock, GraduationCap, RefreshCw, ChevronDown, ChevronRight, AlertCircle, CheckCircle2, Loader2, MoreVertical, UserX } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { groupHref } from "@/navigation/superAdminAreas";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -831,6 +831,9 @@ export default function SuperAdminAccountGroups({ groupId }: { groupId?: string 
                           )}
                           <DropdownMenuItem onClick={() => navigateToInsights(group)}>
                             <BarChart3 className="w-4 h-4 mr-2" />Insights
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setLocation(groupHref(group.id, "unsynced"))} data-testid={`menu-unsynced-leads-${group.id}`}>
+                            <UserX className="w-4 h-4 mr-2" />Unsynced leads
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setLocation(groupHref(group.id, "training"))}>
                             <GraduationCap className="w-4 h-4 mr-2" />Group training

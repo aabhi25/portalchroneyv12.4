@@ -7,6 +7,7 @@ import SuperAdminAccountGroups from "@/pages/SuperAdminAccountGroups";
 import GroupInsightsPage from "@/pages/GroupInsightsPage";
 import GroupTrainingEditor from "@/pages/GroupTrainingEditor";
 import GroupCopySettings from "@/components/superadmin/GroupCopySettings";
+import GroupUnsyncedLeads from "@/components/superadmin/GroupUnsyncedLeads";
 
 interface GroupLite {
   id: string;
@@ -14,7 +15,7 @@ interface GroupLite {
   members: { businessAccountId: string }[];
 }
 
-/** One account group's own page: accounts and admins, insights, shared training and auto-delete. */
+/** One account group's own page: accounts and admins, insights, unsynced leads, shared training and auto-delete. */
 export default function SuperAdminGroupPage({ groupId, tab }: { groupId: string; tab?: string }) {
   const { data: groups = [], isLoading } = useQuery<GroupLite[]>({ queryKey: ["/api/super-admin/account-groups"] });
   const group = groups.find(g => g.id === groupId);
@@ -40,6 +41,7 @@ export default function SuperAdminGroupPage({ groupId, tab }: { groupId: string;
           <>
             {active === "overview" && <SuperAdminAccountGroups groupId={groupId} />}
             {active === "insights" && <GroupInsightsPage />}
+            {active === "unsynced" && <GroupUnsyncedLeads groupId={groupId} groupName={group?.name} />}
             {active === "training" && <GroupTrainingEditor />}
             {active === "copy" && <GroupCopySettings groupId={groupId} />}
             {active === "privacy" && group && (

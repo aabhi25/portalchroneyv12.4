@@ -13173,6 +13173,25 @@ Return ONLY the refined instruction, nothing else.`
   });
 
   // SuperAdmin: Get unsynced lead counts for a group's member accounts
+  // SuperAdmin: "Unsynced leads" page of a group — every website/WhatsApp lead not in LeadSquared,
+  // full contact details and course (server/services/groupUnsyncedLeads.ts). ?from=&to= are ISO times.
+  app.get("/api/super-admin/account-groups/:groupId/unsynced-leads", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const group = await storage.getAccountGroup(req.params.groupId);
+      if (!group) return res.status(404).json({ error: "Account group not found" });
+      const parse = (v: unknown) => {
+        if (typeof v !== "string" || !v) return null;
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? null : d;
+      };
+      const { listGroupUnsyncedLeads } = await import("./services/groupUnsyncedLeads");
+      res.json(await listGroupUnsyncedLeads(group.id, parse(req.query.from), parse(req.query.to)));
+    } catch (error: any) {
+      console.error("[Group unsynced leads] Error:", error);
+      res.status(500).json({ error: "Could not load the unsynced leads" });
+    }
+  });
+
   app.get("/api/super-admin/account-groups/:groupId/leadsquared/unsynced-leads", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
       const { groupId } = req.params;

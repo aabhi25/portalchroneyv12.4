@@ -180,6 +180,7 @@ export function accountHref(id: string, tab: AccountTabKey = "overview"): string
 export const GROUP_TABS = [
   { key: "overview", label: "Accounts & admins" },
   { key: "insights", label: "Insights" },
+  { key: "unsynced", label: "Unsynced leads" },
   { key: "training", label: "Training" },
   { key: "copy", label: "Copy settings" },
   { key: "privacy", label: "Auto-delete" },
