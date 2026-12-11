@@ -195,6 +195,11 @@ export interface ChatContext {
    */
   deferAssistantPersistence?: boolean;
   /**
+   * Server-only, set during a turn: the visitor asked something that also starts a form journey.
+   * The AI answers first; the journey's first question follows the answer (streamMessage).
+   */
+  pendingJourneyStart?: { conversationId: string; firstQuestionHidden: boolean } | null;
+  /**
    * Server-only (RealtimeVoiceService): this turn will be spoken aloud, so the
    * model gets the compact spoken-style rules (2–3 short sentences, one step at
    * a time, no lists/tables/headings). Never set from an HTTP request.
@@ -3379,16 +3384,64 @@ Response:`;
    */
   async *streamMessage(userMessage: string, context: ChatContext) {
     const timing = new ChatTurnTiming(userMessage);
+    context.pendingJourneyStart = null;
     try {
       for await (const event of this.streamMessageTurn(userMessage, context, timing)) {
         if (event.type === 'content' && typeof event.data === 'string' && event.data) timing.mark('first content');
         else if (event.type === 'error') timing.outcome = 'error';
-        if (event.type === 'done') timing.mark('done');
+        if (event.type === 'done') {
+          // The answer is out: now the form journey the message also asked for.
+          // (Also when the answer failed: the form question still gives the visitor a way on.)
+          if (context.pendingJourneyStart) {
+            const pending = context.pendingJourneyStart;
+            context.pendingJourneyStart = null;
+            for await (const extra of this.startJourneyAfterAnswer(userMessage, context, pending)) yield extra;
+          }
+          timing.mark('done');
+        }
         yield event;
+      }
+      // The turn ended without "done" (the answer failed): the form question still follows.
+      if (context.pendingJourneyStart) {
+        const pending = context.pendingJourneyStart;
+        context.pendingJourneyStart = null;
+        for await (const extra of this.startJourneyAfterAnswer(userMessage, context, pending)) yield extra;
       }
     } finally {
       timing.mark('done');
       timing.log();
+    }
+  }
+
+  /**
+   * After the AI answered the visitor's question: start the form journey that message triggers
+   * and send its first question as its own bubble (with its options) below the answer.
+   */
+  private async *startJourneyAfterAnswer(
+    userMessage: string,
+    context: ChatContext,
+    pending: { conversationId: string; firstQuestionHidden: boolean },
+  ) {
+    try {
+      const { conversationId } = pending;
+      const running = await journeyService.getJourneyState(conversationId);
+      if (running && !running.completed) return; // the answer turn started one already
+      const result = await journeyOrchestrator.processUserMessageEngineDriven(
+        conversationId,
+        context.userId,
+        context.businessAccountId,
+        userMessage,
+        { afterAnswer: true, firstQuestionHidden: pending.firstQuestionHidden, channel: context.channel, origin: { city: context.visitorCity, sourceUrl: context.pageUrl, landingUrl: context.landingUrl } }
+      );
+      const step = result.formStep;
+      if (!step?.questionText) return;
+      const questionText = replyLanguageActive(context.replyLanguage) ? await this.fixedText(context, step.questionText) : step.questionText;
+      yield { type: 'form_step' as const, data: JSON.stringify({ ...step, questionText, conversationId, journeyComplete: result.isComplete, questionIsReply: false, afterAnswer: true }) };
+      conversationMemory.storeMessage(context.userId, 'assistant', questionText);
+      await this.storeMessageInDB(conversationId, 'assistant', questionText);
+      console.log('[Chat Stream] Form journey started after the answer:', questionText.substring(0, 40));
+    } catch (err) {
+      console.error('[Chat Stream] Could not start the journey after the answer:', err);
     }
   }
 
@@ -3916,7 +3969,27 @@ Response:`;
       let journeyHandoffNote = '';
       // A journey just reached its "Show products" step: the products to search for (shared/journeyProducts.ts).
       let journeyProductSearch: JourneyProductSearch | null = null;
-      if (hasActiveJourneys) {
+      // A website visitor who ASKED something ("What is the fee?") gets the answer first; a form
+      // journey their message would start asks its first question right after the answer
+      // (streamMessage) instead of replacing the answer with the journey's welcome menu.
+      let answerBeforeJourney = false;
+      if (hasActiveJourneys && context.channel === 'widget' && !context.deferAssistantPersistence) {
+        try {
+          const running = await journeyService.getJourneyState(conversationId);
+          const { asksSomething } = await import('./services/journeyTrigger');
+          if ((!running || running.completed) && asksSomething(userMessage, lastAIMessage)) {
+            const pick = await journeyService.pickJourneyToStart(conversationId, context.businessAccountId, userMessage, { afterAnswer: true });
+            if (pick && pick.journeyType === 'form') {
+              answerBeforeJourney = true;
+              context.pendingJourneyStart = { conversationId, firstQuestionHidden: chatOpenedWithNudges };
+              console.log('[Chat Stream] Visitor asked something that starts a form journey — answering first, the form follows');
+            }
+          }
+        } catch (err) {
+          console.warn('[Chat Stream] Answer-before-journey check failed (journey runs as before):', err);
+        }
+      }
+      if (hasActiveJourneys && !answerBeforeJourney) {
         // ENGINE-DRIVEN MODE: Try processing through journey engine first
         const engineResult = await journeyOrchestrator.processUserMessageEngineDriven(
           conversationId,
@@ -4035,6 +4108,8 @@ Response:`;
           yield { type: 'done' as const, data: '' };
           return;
         }
+      } else if (answerBeforeJourney) {
+        console.log('[Chat] Journey waits: the AI answers the question first (stream)');
       } else {
         console.log('[Chat] No active journeys for business - skipping journey processing (stream)');
       }

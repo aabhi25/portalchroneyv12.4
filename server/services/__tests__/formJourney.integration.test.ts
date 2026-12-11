@@ -198,6 +198,7 @@ async function main() {
       await db.insert(schema.journeySteps).values({ journeyId: j.id, stepOrder: "0", isRequired: "true", ...step } as any);
     };
     await mkKeywordJourney("fees", { questionText: "Which would you like to do first?", questionType: "radio", multipleChoiceOptions: JSON.stringify(["Explore", "Check eligibility"]) });
+    await mkKeywordJourney("start application", { questionText: "Which programme?", questionType: "radio", multipleChoiceOptions: JSON.stringify(["MBA", "BBA"]) });
     await mkKeywordJourney("appointment", { questionText: "Pick a time", questionType: "text", toolTrigger: "book_appointment" });
     const typeKeyword = async (message: string) => {
       const [c] = await db.insert(schema.conversations).values({ businessAccountId: kwBiz, title: "Keyword test" } as any).returning();
@@ -207,9 +208,13 @@ async function main() {
       const stored = (await db.select().from(schema.messages).where(eq(schema.messages.conversationId, c.id))).filter((m: any) => m.role === "assistant").map((m: any) => m.content);
       return { formStep, stored };
     };
-    const kw = await typeKeyword("fees");
+    const kw = await typeKeyword("start application");
     expect(kw.formStep.questionIsReply === true && kw.formStep.options?.length === 2, "a keyword start sends the question, with its options, as the whole reply", kw.formStep);
-    expect(kw.stored.length === 1 && kw.stored[0] === "Which would you like to do first?", "the chat's history holds the question, not an acknowledgement", kw.stored);
+    expect(kw.stored.length === 1 && kw.stored[0] === "Which programme?", "the chat's history holds the question, not an acknowledgement", kw.stored);
+    // "fees" asks for something: the AI answers first, the form's question follows as its own bubble.
+    const fee = await typeKeyword("fees");
+    expect(fee.formStep.afterAnswer === true && fee.formStep.questionIsReply === false && fee.formStep.options?.length === 2, "a question with a trigger word: answer first, then the form question", fee.formStep);
+    expect(fee.stored.at(-1) === "Which would you like to do first?", "the form question is saved after the answer", fee.stored);
     const cal = await typeKeyword("appointment");
     expect(cal.formStep.stepType === "book_appointment" && cal.formStep.questionIsReply === false, "the calendar step has its own card, so the short reply stays", cal.formStep);
   } finally {

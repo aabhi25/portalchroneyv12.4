@@ -2406,7 +2406,10 @@ WhatsApp formatting only: *bold* with single asterisks (never **), "• " for bu
         body: JSON.stringify(payload)
       });
 
-      const responseData = await response.json();
+      // MSG91 sometimes answers with an HTML error page: that's a failed send, not a crash.
+      const rawBody = await response.text();
+      let responseData: any;
+      try { responseData = JSON.parse(rawBody); } catch { responseData = { hasError: true, message: `MSG91 returned ${response.status} (not JSON)` }; }
       console.log(`[WhatsApp Flow] MSG91 response:`, responseData);
 
       if (responseData.status === 'fail' || responseData.hasError) {
@@ -2489,7 +2492,10 @@ WhatsApp formatting only: *bold* with single asterisks (never **), "• " for bu
         body: JSON.stringify(payload)
       });
 
-      const responseData = await response.json();
+      // MSG91 sometimes answers with an HTML error page: that's a failed send, not a crash.
+      const rawBody = await response.text();
+      let responseData: any;
+      try { responseData = JSON.parse(rawBody); } catch { responseData = { hasError: true, message: `MSG91 returned ${response.status} (not JSON)` }; }
       console.log(`[WhatsApp Flow] MSG91 response:`, responseData);
 
       if (responseData.status === 'fail' || responseData.hasError) {
@@ -2520,6 +2526,33 @@ WhatsApp formatting only: *bold* with single asterisks (never **), "• " for bu
     }
   }
 
+  /**
+   * A list / buttons message WhatsApp (MSG91) refused or that failed to send: the question goes as
+   * plain text with the options numbered, so the person can still answer by typing (the journey
+   * reads "2" or the option's name — flowOptionMatch). Live, 22 list sends failed with an HTML
+   * error page in a week and those people got no question at all.
+   */
+  private async sendOptionsAsText(
+    settings: WhatsappSettings,
+    recipientPhone: string,
+    bodyText: string,
+    options: { id: string; title: string }[],
+    flowSessionId: string | undefined,
+    error?: string,
+  ): Promise<{ success: boolean; error?: string }> {
+    const pickable = options.filter(o => !String(o.id).startsWith("__page_"));
+    const paged = pickable.length !== options.length;
+    const lines = pickable.map((o, i) => (paged ? `• ${o.title}` : `${i + 1}. ${o.title}`));
+    const text = `${bodyText}\n\n${lines.join("\n")}\n\n${paged ? "Reply with your choice." : "Reply with the number or the option."}`;
+    console.warn(`[WhatsApp Flow] Interactive message failed (${error || "unknown error"}) — sending the options as text instead`);
+    const textResult = await this.sendWhatsAppMessage(settings, recipientPhone, text);
+    if (textResult.success) {
+      await this.storeOutgoingMessage(settings.businessAccountId, recipientPhone, text, flowSessionId);
+      return { success: true };
+    }
+    return { success: false, error: error || textResult.error };
+  }
+
   async sendFlowResponse(
     settings: WhatsappSettings,
     recipientPhone: string,
@@ -2535,19 +2568,20 @@ WhatsApp formatting only: *bold* with single asterisks (never **), "• " for bu
     switch (response.type) {
       case "buttons":
         if (response.buttons && response.buttons.length > 0) {
-          return await this.sendInteractiveButtons(
+          const sent = await this.sendInteractiveButtons(
             settings,
             recipientPhone,
             response.text,
             response.buttons,
             flowSessionId
           );
+          return sent.success ? sent : this.sendOptionsAsText(settings, recipientPhone, response.text, response.buttons, flowSessionId, sent.error);
         }
         break;
 
       case "list":
         if (response.sections && response.sections.length > 0) {
-          return await this.sendInteractiveList(
+          const sent = await this.sendInteractiveList(
             settings,
             recipientPhone,
             response.text,
@@ -2555,6 +2589,7 @@ WhatsApp formatting only: *bold* with single asterisks (never **), "• " for bu
             response.sections,
             flowSessionId
           );
+          return sent.success ? sent : this.sendOptionsAsText(settings, recipientPhone, response.text, response.sections.flatMap(sec => sec.rows), flowSessionId, sent.error);
         }
         break;
 

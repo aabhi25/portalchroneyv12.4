@@ -2,6 +2,7 @@ import { findPanInText, isValidPan, looksLikePanAttempt } from "@shared/pan";
 import { WA_LIMITS, matchShortenedOption, shortenForWhatsapp, whatsappOptionTitles } from "@shared/whatsappLimits";
 import { trackTimer } from "../lib/lifecycle";
 import { createOpenAI } from "../lib/openaiClient";
+import { isCallbackRequest as isCallbackChoice } from "./flowText";
 import { db } from "../db";
 import { stripProtectedFields } from "../lib/safeUpdate";
 import { UploadAckCoordinator, type AckDocInfo } from "./uploadAckCoordinator";
@@ -88,6 +89,8 @@ interface ProcessResult {
   sessionId?: string;
   rejectedDuplicate?: boolean;
   skipLeadCreation?: boolean;
+  /** The person asked for a call / a counsellor in this journey: send the lead to the CRM now. */
+  callbackRequested?: boolean;
 }
 
 interface DocTypeState {
@@ -177,7 +180,8 @@ export class WhatsappFlowService {
   private readonly UPDATE_DETAILS_COLLECT_STEP = "__update_details_collect__";
 
   private readonly EXIT_KEYWORDS = ["stop", "cancel", "exit", "quit", "leave", "end", "no thanks", "not interested", "bye"];
-  private readonly MAX_OFF_TOPIC_ATTEMPTS = 3;
+  /** Off-topic replies on one question before the journey steps aside for the AI: one answer with a nudge back, then the AI. */
+  private readonly MAX_OFF_TOPIC_ATTEMPTS = 2;
 
   private readonly CACHE_TTL_MS = 60000;
   private flowCache = new Map<string, { data: WhatsappFlow | null; ts: number }>();
@@ -205,6 +209,31 @@ export class WhatsappFlowService {
   invalidateFlowCache(businessAccountId: string): void {
     this.flowCache.delete(businessAccountId);
     this.stepsCache.clear();
+  }
+
+  /**
+   * A typed answer to a menu question: the option it clearly means (near match, option number, or
+   * — for short replies — the AI reading other words / Hindi / spelling mistakes). null = not an answer.
+   */
+  private async matchTypedChoice<T extends { id: string; title: string; value?: string | null }>(
+    businessAccountId: string,
+    question: string,
+    message: string,
+    options: T[],
+  ): Promise<T | null> {
+    const { matchChoiceLocally, matchChoiceWithAI, mayBeTypedChoice } = await import("./flowOptionMatch");
+    const pickable = options.filter(o => o.id !== WhatsappFlowService.PAGE_NEXT_ID && o.id !== WhatsappFlowService.PAGE_PREV_ID);
+    const local = matchChoiceLocally(message, pickable);
+    if (local) {
+      console.log(`[WhatsApp Flow] Typed answer "${message}" read as option "${local.title}"`);
+      return local;
+    }
+    if (!mayBeTypedChoice(message)) return null;
+    const { apiKey } = await this.getApiKeyForBusiness(businessAccountId);
+    if (!apiKey) return null;
+    const ai = await matchChoiceWithAI({ businessAccountId, apiKey, question, message, options: pickable });
+    if (ai) console.log(`[WhatsApp Flow] Typed answer "${message}" read by AI as option "${ai.title}"`);
+    return ai;
   }
 
   private async getApiKeyForBusiness(businessAccountId: string): Promise<{ apiKey: string | null; name: string | null }> {
@@ -1021,6 +1050,7 @@ Return ONLY valid JSON: {"intent": "greeting|question|wrong_format|exit|unknown"
 
     if (this.isExitKeyword(message)) {
       console.log(`[WhatsApp Flow] Exit keyword detected: "${message}" (mode=${useCaseMode}) — ending flow session${suppressCannedExitReply ? ", suppressing canned reply, handing off to AI persona" : ", sending canned reply, NOT firing AI persona"}`);
+      await this.markEnded(session.id, "exit");
       await this.expireSession(session.id);
       if (suppressCannedExitReply) {
         return {
@@ -1032,11 +1062,15 @@ Return ONLY valid JSON: {"intent": "greeting|question|wrong_format|exit|unknown"
         handled: true,
         response: {
           type: "text",
-          text: "No problem! I've ended the form. Feel free to message me anytime if you need help. 😊",
+          text: await this.inCustomerLanguage("No problem! I've ended the form. Feel free to message me anytime if you need help. 😊", message, session.id),
         },
         shouldFallbackToAI: fallbackToAIOnExit,
       };
     }
+
+    // "Call me" / "I want to talk to a counsellor": that's the answer — end the journey with a call promised.
+    const callback = await this.callbackInsteadOfStep(session, collectedData, message);
+    if (callback) return callback;
 
     const aiResult = await this.detectOffTopicIntent(
       businessAccountId,
@@ -1051,6 +1085,7 @@ Return ONLY valid JSON: {"intent": "greeting|question|wrong_format|exit|unknown"
 
     if (aiResult.intent === "exit") {
       console.log(`[WhatsApp Flow] AI detected exit intent (mode=${useCaseMode}) — ending flow session${suppressCannedExitReply ? ", suppressing canned reply, handing off to AI persona" : ", sending canned reply, NOT firing AI persona"}`);
+      await this.markEnded(session.id, "exit");
       await this.expireSession(session.id);
       if (suppressCannedExitReply) {
         return {
@@ -1073,16 +1108,8 @@ Return ONLY valid JSON: {"intent": "greeting|question|wrong_format|exit|unknown"
       const offTopicCount = this.incrementOffTopicCount(collectedData, currentStep.stepKey);
       
       if (offTopicCount >= this.MAX_OFF_TOPIC_ATTEMPTS) {
-        console.log(`[WhatsApp Flow] Max off-topic attempts (${this.MAX_OFF_TOPIC_ATTEMPTS}) reached for step "${currentStep.stepKey}" — auto-exiting flow`);
-        await this.expireSession(session.id);
-        return {
-          handled: true,
-          response: {
-            type: "text",
-            text: "It seems like you'd like to chat instead. I've paused the form — feel free to ask me anything! You can restart the form anytime.",
-          },
-          shouldFallbackToAI: true,
-        };
+        console.log(`[WhatsApp Flow] Off-topic again on step "${currentStep.stepKey}" — journey steps aside, the AI answers`);
+        return this.pauseForChat(businessAccountId, session, collectedData, message);
       }
     }
 
@@ -1905,6 +1932,44 @@ Example: {"name": null, "phone": "9876543210", "email": null, "address": "123 Ma
     return session;
   }
 
+  /** After finishing / pausing a journey, how long the person's messages go to the AI before the journey can start again. */
+  private readonly RESTART_QUIET_HOURS = 24;
+
+  /** This person's latest journey session that is no longer running. */
+  private async lastEndedSession(businessAccountId: string, flowId: string, senderPhone: string): Promise<WhatsappFlowSession | null> {
+    const [row] = await db
+      .select()
+      .from(whatsappFlowSessions)
+      .where(and(
+        eq(whatsappFlowSessions.businessAccountId, businessAccountId),
+        eq(whatsappFlowSessions.flowId, flowId),
+        eq(whatsappFlowSessions.senderPhone, senderPhone),
+        sql`${whatsappFlowSessions.status} <> 'active'`,
+      ))
+      .orderBy(desc(whatsappFlowSessions.lastMessageAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** The journey step whose button / list row this tap is (by its id, or a title only one step has). */
+  private stepForOldTap(steps: WhatsappFlowStep[], message: string): WhatsappFlowStep | null {
+    const m = message.trim().toLowerCase();
+    if (!m || m === WhatsappFlowService.PAGE_NEXT_ID || m === WhatsappFlowService.PAGE_PREV_ID) return null;
+    const choicesOf = (st: WhatsappFlowStep) => {
+      const o = (st.options || {}) as FlowStepOptions;
+      return [
+        ...(o.buttons || []),
+        ...(o.dropdownItems || []),
+        ...((o.sections || []).flatMap(sec => sec.rows || [])),
+      ] as Array<{ id: string; title: string }>;
+    };
+    const live = steps.filter(st => !(st as any).paused && ["buttons", "dropdown", "list"].includes(st.type));
+    const byId = live.filter(st => choicesOf(st).some(c => (c.id || "").toLowerCase() === m));
+    if (byId.length === 1) return byId[0];
+    const byTitle = live.filter(st => choicesOf(st).some(c => (c.title || "").toLowerCase() === m));
+    return byTitle.length === 1 ? byTitle[0] : null;
+  }
+
   private async hasCompletedSession(
     businessAccountId: string,
     flowId: string,
@@ -2531,6 +2596,55 @@ If no good match exists, return {"matchedId": null, "confidence": 0}`;
     }
   }
 
+  /**
+   * The person keeps asking other things: the journey steps aside (marked paused, so it doesn't
+   * start over on their next message — see RESTART_QUIET_HOURS) and the AI answers this message.
+   * A tap on one of the journey's buttons later carries on from there.
+   */
+  private async pauseForChat(businessAccountId: string, session: WhatsappFlowSession, collectedData: Record<string, any>, message: string): Promise<ProcessResult> {
+    this.cleanOffTopicCounters(collectedData);
+    collectedData._ended = "paused";
+    await this.advanceSession(session.id, session.currentStepKey, collectedData);
+    await this.expireSession(session.id);
+    let aiOn = true;
+    try {
+      const { whatsappService } = await import("./whatsappService");
+      const settings = await whatsappService.getSettings(businessAccountId);
+      aiOn = (settings as any)?.autoReplyEnabled === "true";
+    } catch {}
+    if (aiOn) return { handled: false, shouldFallbackToAI: true };
+    // No AI replies on this number: say something, in their language, instead of going quiet.
+    return {
+      handled: true,
+      response: { type: "text", text: await this.inCustomerLanguage("Sure! Our team will help you with that. Type *menu* anytime to continue where you left off.", message, session.id) },
+    };
+  }
+
+  /** "Call me" / "talk to a counsellor" typed during the journey: finish it with the call promised. */
+  private async callbackInsteadOfStep(session: WhatsappFlowSession, collectedData: Record<string, any>, message: string): Promise<ProcessResult | null> {
+    const { isCallbackRequest, CALLBACK_CONFIRMATION } = await import("./flowText");
+    if (!isCallbackRequest(message)) return null;
+    this.cleanOffTopicCounters(collectedData);
+    collectedData.callback_requested = "Yes";
+    await this.completeSession(session.id, collectedData);
+    console.log(`[WhatsApp Flow] Call requested during the journey (session ${session.id}) — journey finished, lead goes to the CRM now`);
+    return {
+      handled: true,
+      flowCompleted: true,
+      callbackRequested: true,
+      collectedData,
+      sessionId: session.id,
+      response: { type: "text", text: await this.inCustomerLanguage(CALLBACK_CONFIRMATION, message, session.id) },
+    };
+  }
+
+  /** Why a session ended early ("exit" / "paused"), kept in its data for the restart rule. */
+  private async markEnded(sessionId: string, how: "exit" | "paused"): Promise<void> {
+    await db.update(whatsappFlowSessions)
+      .set({ collectedData: sql`COALESCE(${whatsappFlowSessions.collectedData}, '{}'::jsonb) || jsonb_build_object('_ended', ${how}::text)` })
+      .where(eq(whatsappFlowSessions.id, sessionId));
+  }
+
   async expireSession(sessionId: string): Promise<void> {
     await db
       .update(whatsappFlowSessions)
@@ -2706,6 +2820,96 @@ Return only JSON: {"optionId":"one configured id" | null}`,
      *  keyword-triggered or this person finished it before. Never interrupts a running session. */
     opts?: { forceStart?: boolean }
   ): Promise<ProcessResult> {
+    const result = await this.processMessageCore(businessAccountId, senderPhone, message, prefetchedSession, isInteractive, opts);
+    try {
+      return await this.finishFlowReply(result, message);
+    } catch (err) {
+      console.error("[WhatsApp Flow] Could not finish the journey reply (sent as is):", err);
+      return result;
+    }
+  }
+
+  /**
+   * Last touches on every journey reply:
+   * - a tap on (or typed) "Talk to a counsellor" / "Call me" is saved on the lead (callback_requested)
+   *   and, when the journey ends there, answered with "A counsellor will call you" instead of a
+   *   plain goodbye; the lead goes to the CRM straight away (callbackRequested).
+   * - {name} / {{name}} in the texts becomes the person's first name ("Thanks, !" never goes out).
+   */
+  private async finishFlowReply(result: ProcessResult, message: string): Promise<ProcessResult> {
+    if (!result.handled || !result.sessionId) return result;
+    const { personaliseFlowText, isCallbackRequest, mentionsCall, CALLBACK_CONFIRMATION } = await import("./flowText");
+    let data = result.collectedData;
+    const loadData = async () => {
+      if (data) return data;
+      const [row] = await db.select({ collectedData: whatsappFlowSessions.collectedData }).from(whatsappFlowSessions)
+        .where(eq(whatsappFlowSessions.id, result.sessionId!)).limit(1);
+      data = (row?.collectedData as Record<string, any>) || {};
+      return data;
+    };
+
+    if (isCallbackRequest(message)) {
+      const d = await loadData();
+      if (d.callback_requested !== "Yes") {
+        d.callback_requested = "Yes";
+        await db.update(whatsappFlowSessions)
+          .set({ collectedData: sql`COALESCE(${whatsappFlowSessions.collectedData}, '{}'::jsonb) || '{"callback_requested":"Yes"}'::jsonb` })
+          .where(eq(whatsappFlowSessions.id, result.sessionId));
+        console.log(`[WhatsApp Flow] Call / counsellor requested in session ${result.sessionId}`);
+      }
+      result.collectedData = d;
+    }
+    if (result.flowCompleted && (result.collectedData ?? data)?.callback_requested === "Yes") {
+      result.callbackRequested = true;
+      if (result.response?.type === "text" && !mentionsCall(result.response.text)) {
+        result.response = { type: "text", text: await this.inCustomerLanguage(CALLBACK_CONFIRMATION, message, result.sessionId) };
+      }
+    }
+
+    const needsName = (t?: string) => !!t && (/\{\{?\s*\w*name\s*\}?\}/i.test(t) || /,\s*[!.?]/.test(t));
+    const texts = [result.response, ...(result.preMessages || [])].filter(Boolean) as Array<{ text: string }>;
+    if (texts.some(r => needsName(r.text))) {
+      const d = await loadData();
+      for (const r of texts) if (needsName(r.text)) r.text = personaliseFlowText(r.text, d);
+    }
+    return result;
+  }
+
+  /** A fixed English line, in the language the person writes in (unchanged for English). */
+  private async inCustomerLanguage(text: string, customerMessage: string, sessionId?: string): Promise<string> {
+    const plainEnglish = new RegExp("^[\\x00-\\x7F\\u2018-\\u201F\\u{1F300}-\\u{1FAFF}]*$", "u").test(customerMessage)
+      && !/\b(hai|haan|nahi|nahin|kya|mujhe|kar|karo|chahiye|kitna|kitni|aap|hum|mera|meri|bhai|ji)\b/i.test(customerMessage);
+    if (plainEnglish) return text;
+    try {
+      let businessAccountId: string | undefined;
+      if (sessionId) {
+        const [row] = await db.select({ b: whatsappFlowSessions.businessAccountId }).from(whatsappFlowSessions).where(eq(whatsappFlowSessions.id, sessionId)).limit(1);
+        businessAccountId = row?.b;
+      }
+      if (!businessAccountId) return text;
+      const { apiKey } = await this.getApiKeyForBusiness(businessAccountId);
+      if (!apiKey) return text;
+      const client = createOpenAI({ businessAccountId, apiKey, timeout: 8000 });
+      const res = await client.chat.completions.create({
+        model: "gpt-4o-mini",
+        temperature: 0,
+        max_tokens: 200,
+        messages: [{ role: "user", content: `Rewrite this WhatsApp message in the same language and script the customer used (Hinglish stays Hinglish in Latin letters, Hindi in Devanagari). Keep the meaning, keep it short. Return only the message.\n\nCustomer wrote: ${JSON.stringify(customerMessage.slice(0, 300))}\nMessage: ${JSON.stringify(text)}` }],
+      });
+      return res.choices[0]?.message?.content?.trim().replace(/^"|"$/g, "") || text;
+    } catch {
+      return text;
+    }
+  }
+
+  private async processMessageCore(
+    businessAccountId: string,
+    senderPhone: string,
+    message: string,
+    prefetchedSession?: WhatsappFlowSession | null,
+    isInteractive?: boolean,
+    opts?: { forceStart?: boolean }
+  ): Promise<ProcessResult> {
     const startTime = Date.now();
     console.log(`[WhatsApp Flow] Processing message from ${senderPhone}: "${message}"`);
 
@@ -2764,6 +2968,23 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       return this.handleUpdateMenu(businessAccountId, senderPhone, message, session, activeFlow);
     }
 
+    let lastEnded: WhatsappFlowSession | null = null;
+    if (!session) {
+      // A tap on a button / list from an earlier message of this journey (the session has since
+      // finished, been paused or timed out): carry on from that question instead of starting over.
+      lastEnded = opts?.forceStart ? null : await this.lastEndedSession(businessAccountId, activeFlow.id, senderPhone);
+      const oldTapStep = isInteractive && lastEnded ? this.stepForOldTap(steps, message) : null;
+      if (oldTapStep && lastEnded) {
+        console.log(`[WhatsApp Flow] Tap on an earlier "${oldTapStep.stepKey}" menu — resuming the journey at that question`);
+        session = await this.startSession(businessAccountId, activeFlow.id, senderPhone, oldTapStep.stepKey, flowTimeout);
+        const carried = { ...((lastEnded.collectedData as Record<string, any>) || {}) };
+        delete carried._ended;
+        this.cleanOffTopicCounters(carried);
+        await db.update(whatsappFlowSessions).set({ collectedData: carried }).where(eq(whatsappFlowSessions.id, session.id));
+        session = { ...session, collectedData: carried };
+      }
+    }
+
     if (!session) {
       if (opts?.forceStart) {
         console.log(`[WhatsApp Flow] Campaign reply hands ${senderPhone} to the journey — starting it`);
@@ -2771,6 +2992,18 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         console.log(`[WhatsApp Flow] Message doesn't match trigger keyword "${triggerKeyword}"`);
         console.log(`[WhatsApp Flow] [Timing] processMessage total: ${Date.now() - startTime}ms`);
         return { handled: false, shouldFallbackToAI: activeFlow.fallbackToAI === "true" };
+      }
+
+      // Finished the journey, or stopped / paused it (to ask something else), not long ago: their
+      // next message goes to the AI. Starting the welcome again made people see it 2–5 times.
+      // They get the journey again on asking for it ("restart", "start again", the trigger word,
+      // "menu") or a day later.
+      const endedBy = (lastEnded?.collectedData as Record<string, any> | null)?._ended;
+      const recentlyEnded = !!lastEnded && (lastEnded.status === "completed" || endedBy === "paused" || endedBy === "exit")
+        && Date.now() - new Date(lastEnded.lastMessageAt).getTime() < this.RESTART_QUIET_HOURS * 3600_000;
+      if (recentlyEnded && !isRestartRequest(message) && !/^(menu|main menu|start|options)$/i.test(message.trim())) {
+        console.log(`[WhatsApp Flow] ${senderPhone} ${lastEnded!.status === "completed" ? "finished" : "paused"} the journey recently — AI answers instead of restarting it`);
+        return { handled: false, shouldFallbackToAI: true, skipLeadCreation: lastEnded!.status === "completed" };
       }
 
       const hasCompletedSession = !opts?.forceStart && await this.hasCompletedSession(businessAccountId, activeFlow.id, senderPhone);
@@ -2980,8 +3213,9 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     // A bare exit word ("stop", "cancel", "exit"…) ends the form; it never restarts it.
     if (!isInteractive && this.isExitKeyword(message)) {
       console.log(`[WhatsApp Flow] Exit keyword at step "${currentStep.stepKey}" — ending session`);
+      await this.markEnded(session.id, "exit");
       await this.expireSession(session.id);
-      return { handled: true, response: { type: "text" as const, text: "Your session has been ended. You can start again anytime." } };
+      return { handled: true, response: { type: "text" as const, text: await this.inCustomerLanguage("No problem, I've stopped the questions. Message me anytime if you need help.", message, session.id) } };
     }
 
     if (globalIntent.intent === 'restart') {
@@ -3176,12 +3410,13 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         (b) =>
           b.id.toLowerCase() === normalizedMessage ||
           b.title.toLowerCase() === normalizedMessage
-      );
+      ) || await this.matchTypedChoice(businessAccountId, currentStep.prompt, message, options.buttons);
 
       if (selectedButton) {
         const mappedStep = nextStepMapping?.[selectedButton.id];
         nextStepKey = resolveNextStepKey(mappedStep || currentStep.defaultNextStep);
         collectedData[currentStep.saveToField || "selection"] = selectedButton.title;
+        if (isCallbackChoice(selectedButton.title)) collectedData.callback_requested = "Yes";
       } else {
         console.log(`[WhatsApp Flow] Invalid button selection during active session: "${message}" — checking intent`);
         const buttonLabels = options.buttons.map(b => b.title).join(", ");
@@ -3233,13 +3468,14 @@ Return only JSON: {"optionId":"one configured id" | null}`,
           item.id.toLowerCase() === normalizedMessage ||
           item.title.toLowerCase() === normalizedMessage ||
           (item.value && item.value.toLowerCase() === normalizedMessage)
-      );
+      ) || await this.matchTypedChoice(businessAccountId, currentStep.prompt, message, resolvedItems);
 
       if (selectedItem) {
         delete collectedData[WhatsappFlowService.DROPDOWN_PAGE_KEY];
         const mappedStep = nextStepMapping?.[selectedItem.id];
         nextStepKey = resolveNextStepKey(mappedStep || currentStep.defaultNextStep);
         collectedData[currentStep.saveToField || "selection"] = selectedItem.value || selectedItem.title;
+        if (isCallbackChoice(selectedItem.title)) collectedData.callback_requested = "Yes";
 
         if (selectedItem.followUpPrompt) {
           collectedData._followUpPending = {
@@ -3280,11 +3516,15 @@ Return only JSON: {"optionId":"one configured id" | null}`,
           break;
         }
       }
+      if (!selectedRow) {
+        selectedRow = (await this.matchTypedChoice(businessAccountId, currentStep.prompt, message, options.sections.flatMap(sec => sec.rows))) || undefined;
+      }
 
       if (selectedRow) {
         const mappedStep = nextStepMapping?.[selectedRow.id];
         nextStepKey = resolveNextStepKey(mappedStep || currentStep.defaultNextStep);
         collectedData[currentStep.saveToField || "selection"] = selectedRow.title;
+        if (isCallbackChoice(selectedRow.title)) collectedData.callback_requested = "Yes";
       } else {
         console.log(`[WhatsApp Flow] Invalid list selection during active session: "${message}" — checking intent`);
         const listLabels = options.sections.flatMap(s => s.rows).slice(0, 5).map(r => r.title).join(", ");
@@ -3448,6 +3688,9 @@ Return only JSON: {"optionId":"one configured id" | null}`,
           }
         }
 
+        const callbackReply = await this.callbackInsteadOfStep(session, collectedData, message);
+        if (callbackReply) return callbackReply;
+
         const intentResult = await this.detectTextStepIntent(
           businessAccountId,
           message,
@@ -3461,17 +3704,8 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         if (intentResult.intent === "question" || intentResult.intent === "invalid") {
           const repromptCount = this.incrementOffTopicCount(collectedData, currentStep.stepKey);
           if (repromptCount >= this.MAX_OFF_TOPIC_ATTEMPTS) {
-            console.log(`[WhatsApp Flow] Max re-prompt attempts (${this.MAX_OFF_TOPIC_ATTEMPTS}) reached for text step "${currentStep.stepKey}" — auto-exiting flow`);
-            await this.advanceSession(session.id, session.currentStepKey, collectedData);
-            await this.expireSession(session.id);
-            return {
-              handled: true,
-              response: {
-                type: "text",
-                text: "It seems like you'd like to chat instead. I've paused the form — feel free to ask me anything! You can restart the form anytime.",
-              },
-              shouldFallbackToAI: true,
-            };
+            console.log(`[WhatsApp Flow] Off-topic again on text step "${currentStep.stepKey}" — journey steps aside, the AI answers`);
+            return this.pauseForChat(businessAccountId, session, collectedData, message);
           }
           console.log(`[WhatsApp Flow] Text step intent: ${intentResult.intent} — re-prompting step "${currentStep.stepKey}" (attempt ${repromptCount}/${this.MAX_OFF_TOPIC_ATTEMPTS})`);
           await this.advanceSession(session.id, session.currentStepKey, collectedData);

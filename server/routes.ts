@@ -17237,6 +17237,22 @@ Important:
         }
       }
 
+      // {name} / {{name}} in the next question or the closing message: the visitor's first name
+      // (from this chat's lead); without one the placeholder goes and the sentence still reads well.
+      try {
+        const needsName = (t?: string) => !!t && (/\{\{?\s*\w*name\s*\}?\}/i.test(t) || /,\s*[!.?]/.test(t));
+        if (needsName(result.nextStep?.questionText) || needsName(result.completionMessage)) {
+          const { personaliseFlowText } = await import('./services/flowText');
+          const nameRows = await db.execute(sql`SELECT name FROM leads WHERE conversation_id = ${activeConversationId} AND COALESCE(name, '') <> '' ORDER BY created_at DESC LIMIT 1`);
+          const visitorName = (nameRows.rows[0] as any)?.name as string | undefined;
+          const known = visitorName && !/^anonymous$/i.test(visitorName) ? { name: visitorName } : {};
+          if (result.nextStep?.questionText) result.nextStep = { ...result.nextStep, questionText: personaliseFlowText(result.nextStep.questionText, known) };
+          if (result.completionMessage) result.completionMessage = personaliseFlowText(result.completionMessage, known);
+        }
+      } catch (nameErr) {
+        console.warn('[Form Journey] Name in texts skipped:', (nameErr as Error)?.message);
+      }
+
       // A business that restricts its reply languages: the next question / completion message in
       // its language (choice values stay as configured). "Any language": unchanged, no lookup cost
       // beyond the cached policy.

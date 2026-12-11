@@ -37,6 +37,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
 import TrainingNavTabs from "@/components/TrainingNavTabs";
+import { websiteJourneyWarnings } from "@shared/journeyWarnings";
+import type { MeResponseDto } from "@shared/dto";
 import {
   PanelLeftClose,
   PanelLeftOpen,
@@ -279,6 +281,12 @@ export default function ConversationJourneys() {
       return [];
     }
   }, [selectedJourney?.triggerKeywords]);
+
+  // Set-up that live chats showed going wrong: greeting / one-word triggers, another university's name.
+  const { data: journeyEditorUser } = useQuery<MeResponseDto>({ queryKey: ["/api/auth/me"] });
+  const journeyWarnings = useMemo(() => selectedJourney
+    ? websiteJourneyWarnings(selectedJourney, sortedSteps, journeyEditorUser?.businessAccount?.name)
+    : [], [selectedJourney, sortedSteps, journeyEditorUser]);
 
   // "When does it start?": keywords can be chosen before any keyword is typed, so it's kept here.
   const [startMode, setStartMode] = useState<'open' | 'mentions' | 'menu'>('menu');
@@ -1402,6 +1410,15 @@ export default function ConversationJourneys() {
                       </div>
                     </CardContent>
                   </Card>
+
+                  {journeyWarnings.length > 0 && (
+                    <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="journey-warnings">
+                      <p className="font-medium">{journeyWarnings.length === 1 ? "1 thing to check" : `${journeyWarnings.length} things to check`} in this journey</p>
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-xs">
+                        {journeyWarnings.map((w, i) => <li key={i}>{w.message}</li>)}
+                      </ul>
+                    </div>
+                  )}
 
                   {startMode === 'mentions' && (
                     <Card className="bg-gradient-to-br from-purple-50/50 to-pink-50/30 dark:from-purple-950/20 dark:to-pink-950/10 border-purple-200/50 dark:border-purple-800/30 shadow-sm">

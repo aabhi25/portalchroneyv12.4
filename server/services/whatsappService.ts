@@ -1394,8 +1394,24 @@ For example:
       } catch (err: any) {
         console.error(`[WhatsApp] Lead qualification check failed for ${lead.id}:`, err?.message || err);
       }
+      if (collectedData.callback_requested === "Yes") this.callbackRequested(lead);
     }
     return lead;
+  }
+
+  /**
+   * The person asked for a call / a counsellor: the lead is scored hot and goes to LeadSquared now
+   * (not after the usual quiet minutes). Doesn't wait; never throws.
+   */
+  private callbackRequested(lead: WhatsappLead): void {
+    (async () => {
+      const { rescoreWhatsappLeads } = await import("./leadScoringService");
+      await rescoreWhatsappLeads(lead.businessAccountId, [lead.id]).catch(err => console.error("[WhatsApp] Rescore after call request failed:", err));
+      const { syncWhatsappLeadToLeadSquared } = await import("./whatsappLeadLsqSync");
+      const mode = lead.leadsquaredSyncStatus === "synced" ? "update" : "auto";
+      const r = await syncWhatsappLeadToLeadSquared(lead.id, { mode, source: "callback-request", businessAccountId: lead.businessAccountId });
+      console.log(`[WhatsApp] Call requested — lead ${lead.id} sent to LeadSquared (${mode}): ${r.success ? "done" : r.skipped || r.message}`);
+    })().catch(err => console.error("[WhatsApp] Sending the call-request lead to LeadSquared failed:", err));
   }
 
   private async writeFlowDataToLead(

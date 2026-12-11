@@ -45,6 +45,8 @@ export interface ScoreSignals {
   followUpFailed: boolean;
   whatsappReplies: number;
   movedToWhatsapp: boolean;
+  /** Asked for a call / to talk to a counsellor (WhatsApp journey). */
+  callbackRequested?: boolean;
 }
 
 export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { hot: "Hot", warm: "Warm", cold: "Cold" };
@@ -82,6 +84,11 @@ export function scoreFromSignals(s: ScoreSignals): LeadScore {
     else if (quietDays > 14) add(-40, `Quiet for ${quietDays} days`);
     else if (quietDays > 7) add(-25, `Quiet for ${quietDays} days`);
     else if (quietDays > 2) add(-10, `Quiet for ${quietDays} days`);
+  }
+  if (s.callbackRequested && (quietDays === null || quietDays <= 7)) {
+    // Someone who just asked for a call is ready to talk: at least hot (for a week).
+    up.unshift("Asked for a counsellor call");
+    score = Math.max(score + 20, HOT_AT);
   }
   if (s.lastOutcome === "do_not_call") { score = 0; down.unshift("Asked not to be called"); }
 
@@ -227,6 +234,7 @@ export async function rescoreWhatsappLeads(accountId: string, ids: string[], now
       callsAnswered: c?.answered ?? 0, callsUnanswered: c?.unanswered ?? 0, lastOutcome: c?.lastOutcome ?? null,
       followUpRead: !!c?.read, followUpFailed: !!c?.failed,
       whatsappReplies: w?.replies ?? 0, movedToWhatsapp: false,
+      callbackRequested: extracted.callback_requested === "Yes",
     };
     const s = scoreFromSignals(signals);
     out.set(r.id, s);

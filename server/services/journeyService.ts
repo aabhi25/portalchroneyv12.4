@@ -1,5 +1,5 @@
 import { storage } from '../storage';
-import { conversationJourneys, journeyResponses, journeySessions } from '@shared/schema';
+import { conversationJourneys, journeyResponses, journeySessions, messages } from '@shared/schema';
 import { db } from '../db';
 import { eq, and, desc } from 'drizzle-orm';
 import { onWebsiteJourneyProgress } from './leadCapture/journeyCrmGate';
@@ -639,7 +639,7 @@ class JourneyService {
   }
 
   // Primary method: Get or start journey by conversationId
-  async getOrStartJourney(conversationId: string, userId: string, businessAccountId: string, userMessage?: string, opts?: { firstQuestionHidden?: boolean }): Promise<JourneyState | null> {
+  async getOrStartJourney(conversationId: string, userId: string, businessAccountId: string, userMessage?: string, opts?: { firstQuestionHidden?: boolean; afterAnswer?: boolean }): Promise<JourneyState | null> {
     console.log('[Journey] getOrStartJourney called for conversation:', conversationId, 'message:', userMessage);
     
     // CRITICAL: Clear any stale journeys for this user/business with DIFFERENT conversationIds
@@ -696,15 +696,51 @@ class JourneyService {
       return existingState;
     }
 
+    const pick = await this.pickJourneyToStart(conversationId, businessAccountId, userMessage, opts);
+    if (!pick) return null;
+    if (pick.via === 'scratch') {
+      console.log('[Journey] ✓ Auto-starting startFromScratch journey:', pick.journeyId);
+      const newState = await this.startJourney(conversationId, userId, businessAccountId, pick.journeyId);
+      // With message nudges the chat opened without the greeting: this message doesn't answer
+      // the first question, which is asked now.
+      // (Started after the AI answered the visitor's question: the first question is asked now.)
+      if (newState && !opts?.firstQuestionHidden && !opts?.afterAnswer) {
+        // First question was already shown as the greeting
+        newState.awaitingFirstUserResponse = false;
+        newState.firstQuestionShownAsGreeting = true;
+        console.log('[Journey] startFromScratch: First question already shown as greeting, ready to record response');
+      }
+      return newState;
+    }
+    console.log('[Journey] ✓ Keyword-triggered journey:', pick.journeyId, 'matched keyword in:', userMessage);
+    const newState = await this.startJourney(conversationId, userId, businessAccountId, pick.journeyId);
+    if (newState) {
+      // Mark this journey as triggered by keyword
+      newState.triggeredByKeyword = true;
+    }
+    return newState;
+  }
+
+  /**
+   * The journey this message would start in this chat (no journey running yet), without starting it.
+   * - "Start from scratch" journey: the chat's first form, whatever the message.
+   * - Trigger words: whole words only (journeyTrigger.triggerMatches). Once the AI has already been
+   *   talking with the visitor, a trigger word only starts a journey in a short command
+   *   ("check eligibility"), not inside a question ("what is the fee for the MBA?").
+   *   opts.afterAnswer: the AI has just answered this very message (answer first, then the form).
+   */
+  async pickJourneyToStart(
+    conversationId: string,
+    businessAccountId: string,
+    userMessage?: string,
+    opts?: { afterAnswer?: boolean },
+  ): Promise<{ journeyId: string; via: 'scratch' | 'keyword'; journeyType: string } | null> {
     const journeys = await storage.getAllJourneys(businessAccountId);
     const activeJourneys = journeys.filter(j => j.status === 'active');
-    console.log('[Journey] Total journeys:', journeys.length, 'Active journeys:', activeJourneys.length);
 
     // Check for startFromScratch journey first - auto-starts without keywords
     const startFromScratchJourney = activeJourneys.find(j => j.startFromScratch === 'true');
     if (startFromScratchJourney) {
-      console.log('[Journey] Found startFromScratch journey:', startFromScratchJourney.name);
-      
       // Only a chat that hasn't been through any form yet starts with it. A chat that finished or
       // left a form (e.g. went to "Check Eligibility" from the menu, then "Chat Now") is talking
       // to the AI: re-starting the start-up form there pulled the visitor back into it.
@@ -713,89 +749,65 @@ class JourneyService {
         .from(journeySessions)
         .where(eq(journeySessions.conversationId, conversationId))
         .limit(1);
-      
       if (earlierSession.length === 0) {
-        console.log('[Journey] ✓ Auto-starting startFromScratch journey:', startFromScratchJourney.id);
-        const newState = await this.startJourney(conversationId, userId, businessAccountId, startFromScratchJourney.id);
-        // With message nudges the chat opened without the greeting: this message doesn't answer
-        // the first question, which is asked now.
-        if (newState && !opts?.firstQuestionHidden) {
-          // First question was already shown as the greeting
-          newState.awaitingFirstUserResponse = false;
-          newState.firstQuestionShownAsGreeting = true;
-          console.log('[Journey] startFromScratch: First question already shown as greeting, ready to record response');
-        }
-        return newState;
-      } else {
-        console.log('[Journey] startFromScratch journey not started: this chat has already been through a form');
+        return { journeyId: startFromScratchJourney.id, via: 'scratch', journeyType: startFromScratchJourney.journeyType };
       }
+      console.log('[Journey] startFromScratch journey not started: this chat has already been through a form');
     }
 
-    // Check for keyword-triggered journeys (if userMessage provided)
-    if (userMessage) {
-      const lowerMessage = userMessage.toLowerCase().trim();
-      console.log('[Journey] Checking keyword triggers for message:', lowerMessage);
-      
-      for (const journey of activeJourneys) {
-        console.log('[Journey] Checking journey:', journey.name, 'triggerKeywords:', journey.triggerKeywords);
-        if (journey.triggerKeywords) {
-          try {
-            const keywords: string[] = JSON.parse(journey.triggerKeywords);
-            console.log('[Journey] Parsed keywords for', journey.name, ':', keywords);
-            const matched = keywords.some(keyword => {
-              const lowerKeyword = keyword.toLowerCase().trim();
-              
-              // Split multi-word keywords into individual words for flexible matching
-              // This allows "mba online" to match "Online MBA" and vice versa
-              const keywordWords = lowerKeyword.split(/\s+/);
-              
-              // Check if all words in the keyword appear in the message (any order)
-              const allWordsPresent = keywordWords.every(word => 
-                lowerMessage.includes(word)
-              );
-              
-              console.log('[Journey] Testing keyword:', keyword, '(', lowerKeyword, ') - Match:', allWordsPresent);
-              return allWordsPresent;
-            });
-            
-            if (matched) {
-              console.log('[Journey] ✓ Keyword-triggered journey:', journey.id, 'matched keyword in:', userMessage);
-              
-              // OPTION 1: Check if this journey was already completed in this conversation
-              // Prevent re-triggering to avoid asking same questions again
-              const completedSession = await db
-                .select()
-                .from(journeySessions)
-                .where(and(
-                  eq(journeySessions.conversationId, conversationId),
-                  eq(journeySessions.journeyId, journey.id),
-                  eq(journeySessions.completed, 'true')
-                ))
-                .limit(1);
-              
-              if (completedSession.length > 0) {
-                console.log('[Journey] ⚠️ Journey already completed in this conversation - skipping re-trigger');
-                console.log('[Journey] User can start fresh journey after conversation reset (page refresh)');
-                return null; // Don't trigger - let normal chat flow continue
-              }
-              
-              const newState = await this.startJourney(conversationId, userId, businessAccountId, journey.id);
-              if (newState) {
-                // Mark this journey as triggered by keyword
-                newState.triggeredByKeyword = true;
-              }
-              return newState;
-            }
-          } catch (error) {
-            console.error('[Journey] Error parsing trigger keywords for journey:', journey.id, error);
-          }
+    if (!userMessage) return null;
+    const { triggerMatches, isShortCommand } = await import('./journeyTrigger');
+    let midChat: boolean | null = null;
+    for (const journey of activeJourneys) {
+      if (!journey.triggerKeywords) continue;
+      let keywords: string[] = [];
+      try {
+        const parsed = JSON.parse(journey.triggerKeywords);
+        keywords = Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : [];
+      } catch (error) {
+        console.error('[Journey] Error parsing trigger keywords for journey:', journey.id, error);
+        continue;
+      }
+      const matched = keywords.find(k => triggerMatches(userMessage, k));
+      if (!matched) continue;
+
+      // Prevent re-triggering a journey this chat already finished (asks the same questions again)
+      const completedSession = await db
+        .select({ id: journeySessions.id })
+        .from(journeySessions)
+        .where(and(
+          eq(journeySessions.conversationId, conversationId),
+          eq(journeySessions.journeyId, journey.id),
+          eq(journeySessions.completed, 'true')
+        ))
+        .limit(1);
+      if (completedSession.length > 0) {
+        console.log('[Journey] ⚠️ Journey already completed in this conversation - skipping re-trigger');
+        return null; // Don't trigger - let normal chat flow continue
+      }
+
+      if (!opts?.afterAnswer && !isShortCommand(userMessage)) {
+        midChat ??= await this.aiHasRepliedInChat(conversationId);
+        if (midChat) {
+          console.log(`[Journey] Trigger "${matched}" found inside a question mid-chat — the AI answers instead of starting "${journey.name}"`);
+          return null;
         }
       }
-      console.log('[Journey] No keyword matches found');
+      return { journeyId: journey.id, via: 'keyword', journeyType: journey.journeyType };
     }
-
-    // No keyword-triggered journey found - return null
     return null;
+  }
+
+  /** The AI has already answered something the visitor typed in this chat (nudges shown before the first message don't count). */
+  private async aiHasRepliedInChat(conversationId: string): Promise<boolean> {
+    const rows = await db
+      .select({ role: messages.role })
+      .from(messages)
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(messages.createdAt)
+      .limit(60);
+    const firstUser = rows.findIndex(r => r.role === 'user');
+    return firstUser >= 0 && rows.slice(firstUser + 1).some(r => r.role === 'assistant');
   }
   
   // Start journey for a specific conversation

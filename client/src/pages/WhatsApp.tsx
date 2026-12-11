@@ -87,6 +87,7 @@ import WhatsAppHub from "@/components/whatsapp/WhatsAppHub";
 import { JourneysRoutingNotice } from "@/components/whatsapp/JourneysRoutingNotice";
 import type { MeResponseDto } from "@shared/dto";
 import { WA_LIMITS, promptLimitFor, whatsappStepProblems } from "@shared/whatsappLimits";
+import { whatsappJourneyWarnings } from "@shared/journeyWarnings";
 import { WaCharCounter } from "@/components/whatsapp/WaCharCounter";
 import { CrmStepPicker } from "@/components/journeys/CrmStepPicker";
 
@@ -3648,6 +3649,13 @@ function FlowBuilderSection() {
     .map((step, index) => ({ step, index, problems: whatsappStepProblems(step) }))
     .filter(o => o.problems.length > 0), [stepsData]);
 
+  // Set-up that live chats showed going wrong (unrouted options, another university's name, a
+  // counsellor option that just says goodbye, the default closing text, a start word like "hi").
+  const { data: flowEditorUser } = useQuery<MeResponseDto>({ queryKey: ["/api/auth/me"] });
+  const journeyWarnings = useMemo(() => selectedFlow
+    ? whatsappJourneyWarnings(selectedFlow, (stepsData?.steps || []) as any, flowEditorUser?.businessAccount?.name)
+    : [], [selectedFlow, stepsData, flowEditorUser]);
+
   const getParentStepOptions = (fieldName: string): { id: string; title: string }[] => {
     const parentStep = (stepsData?.steps || []).find(s => s.saveToField === fieldName);
     if (!parentStep) return [];
@@ -4245,6 +4253,30 @@ function FlowBuilderSection() {
               </Button>
             </div>
             
+            {journeyWarnings.length > 0 && (
+              <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="wa-journey-warnings">
+                <p className="font-medium flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  {journeyWarnings.length === 1 ? "1 thing to check" : `${journeyWarnings.length} things to check`} in this journey
+                </p>
+                <ul className="mt-1 space-y-1">
+                  {journeyWarnings.map((w, i) => {
+                    const step = w.stepId ? stepsData?.steps?.find(s => s.id === w.stepId) : undefined;
+                    return (
+                      <li key={i} className="flex items-start justify-between gap-3 text-xs">
+                        <span>{w.message}</span>
+                        {step ? (
+                          <button type="button" className="underline font-medium whitespace-nowrap" onClick={() => openStepDialog(step)}>Fix</button>
+                        ) : (
+                          <button type="button" className="underline font-medium whitespace-nowrap" onClick={() => openEditFlowDialog(selectedFlow!)}>Fix</button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
             {stepsOverLimit.length > 0 && (
               <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="wa-journey-over-limit">
                 <p className="font-medium">

@@ -47,6 +47,9 @@ export function matchChoices(options: string[], query: string): string[] {
 export function pickChoice(options: string[], query: string): string | null {
   const q = query.trim().toLowerCase();
   if (!q) return null;
+  // "2" / "option 2": the option with that number.
+  const num = q.match(/^(?:option\s*)?(\d{1,2})$/);
+  if (num && Number(num[1]) >= 1 && Number(num[1]) <= options.length && !options.some(o => o.toLowerCase() === q)) return options[Number(num[1]) - 1];
   return options.find(o => o.toLowerCase() === q) ?? matchChoices(options, q)[0] ?? null;
 }
 

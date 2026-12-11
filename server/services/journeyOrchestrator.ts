@@ -311,6 +311,8 @@ export interface JourneyRunOpts {
   origin?: LeadOrigin;
   /** The chat opened with message nudges instead of a start-up journey's first question. */
   firstQuestionHidden?: boolean;
+  /** The AI has just answered this message; the journey it triggers starts now, its first question after the answer. */
+  afterAnswer?: boolean;
 }
 
 /** A reply to a message nudge that only says yes: nothing for the AI to answer when the journey ends. */
@@ -353,7 +355,7 @@ export class JourneyOrchestrator {
   ): Promise<EngineJourneyResponse> {
     try {
       // Check if a conversation journey is active
-      const journeyState = await journeyService.getOrStartJourney(conversationId, userId, businessAccountId, userMessage, { firstQuestionHidden: opts.firstQuestionHidden });
+      const journeyState = await journeyService.getOrStartJourney(conversationId, userId, businessAccountId, userMessage, { firstQuestionHidden: opts.firstQuestionHidden, afterAnswer: opts.afterAnswer });
       
       if (!journeyState || journeyState.completed) {
         // No active journey - let AI handle normally
@@ -829,6 +831,13 @@ export class JourneyOrchestrator {
     } else if (slot === 'name') {
       const name = nameAnswer(message);
       if (name) return valid(name);
+    }
+    // A typed answer to a menu question that clearly names one option ("marketing", "2").
+    const choices = parseStepChoiceOptions(step);
+    if (choices?.length) {
+      const { matchChoiceLocally } = await import('./flowOptionMatch');
+      const picked = matchChoiceLocally(message, choices.map(c => ({ id: c, title: c })));
+      if (picked) return valid(picked.title);
     }
     return this.extractEntityFromMessage(userMessage, step, businessAccountId);
   }
