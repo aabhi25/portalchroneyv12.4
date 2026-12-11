@@ -204,6 +204,8 @@ export async function rescoreWhatsappLeads(accountId: string, ids: string[], now
   const rows = await db.select({
     id: whatsappLeads.id, phone: whatsappLeads.senderPhone, name: whatsappLeads.customerName, sender: whatsappLeads.senderName,
     email: whatsappLeads.customerEmail, receivedAt: whatsappLeads.receivedAt, extracted: whatsappLeads.extractedData,
+    // The course the AI lead story read from the chat, like website leads.
+    storyCourse: sql<string | null>`(SELECT s.story->>'course' FROM lead_stories s WHERE s.whatsapp_lead_id = whatsapp_leads.id LIMIT 1)`,
   }).from(whatsappLeads).where(and(eq(whatsappLeads.businessAccountId, accountId), inArray(whatsappLeads.id, ids)));
   const phoneKeys = Array.from(new Set(rows.map((r) => String(r.phone || "").replace(/\D/g, "").slice(-10)).filter((k) => k.length === 10)));
   const [calls, wa] = await Promise.all([callAggregates(accountId, "phone", phoneKeys), whatsappAggregates(accountId, phoneKeys)]);
@@ -221,7 +223,7 @@ export async function rescoreWhatsappLeads(accountId: string, ids: string[], now
       phoneConfirmed: !!r.phone, // they messaged from it
       enquiryCount: 1, websiteChats: 0,
       buyingQuestion: !!w?.buying,
-      interest: interest?.trim() || null,
+      interest: interest?.trim() || r.storyCourse?.trim() || null,
       callsAnswered: c?.answered ?? 0, callsUnanswered: c?.unanswered ?? 0, lastOutcome: c?.lastOutcome ?? null,
       followUpRead: !!c?.read, followUpFailed: !!c?.failed,
       whatsappReplies: w?.replies ?? 0, movedToWhatsapp: false,

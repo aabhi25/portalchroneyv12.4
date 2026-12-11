@@ -20,6 +20,7 @@ import { storage } from "../storage";
 import { accountGroupMembers, journeyResponses, journeySteps, leadConversations, leadStories, leads, messages, whatsappLeadFields, whatsappLeads } from "@shared/schema";
 import { leadHasContact } from "../lib/leadContact";
 import { key10 } from "./unifiedLeadsService";
+import type { LeadScoreView } from "@shared/leadTimeline";
 
 export type UnsyncedReason = "not_sent" | "failed" | "sending" | "waiting_journey" | "invalid_phone" | "not_qualified" | "no_crm";
 
@@ -36,6 +37,8 @@ export interface UnsyncedLeadRow {
   course: string | null;
   /** The course came from the AI lead story (else from the answers / not known yet). */
   courseByAi: boolean;
+  /** Hot / warm / cold score (leadScoringService) as stored; the page refreshes the rows it shows. */
+  score: LeadScoreView | null;
   /** Chat topics, shown when no course answer was found. */
   topics: string[];
   createdAt: string | null;
@@ -116,6 +119,18 @@ function whatsappCourse(extracted: unknown, courseKeys: Set<string>): string | n
   return unique(values).join(" · ") || null;
 }
 
+/** The stored score columns as the page shows them (null until the lead was scored). */
+function scoreView(r: { score: number | null; temperature: string | null; fit: string | null; reasons: unknown }): LeadScoreView | null {
+  if (r.score == null || (r.temperature !== "hot" && r.temperature !== "warm" && r.temperature !== "cold")) return null;
+  const reasons = (r.reasons && typeof r.reasons === "object" ? r.reasons : {}) as Partial<LeadScoreView["reasons"]>;
+  return {
+    score: r.score,
+    temperature: r.temperature,
+    fit: r.fit === "good" || r.fit === "partial" ? r.fit : "unknown",
+    reasons: { up: reasons.up ?? [], down: reasons.down ?? [], fit: reasons.fit ?? [] },
+  };
+}
+
 const pickText = (data: Record<string, unknown>, ...keys: string[]) =>
   keys.map(k => data[k]).find(v => typeof v === "string" && v.trim()) as string | undefined;
 
@@ -141,6 +156,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
       id: leads.id, name: leads.name, phone: leads.phone, email: leads.email, createdAt: leads.createdAt,
       conversationId: leads.conversationId, topics: leads.topicsOfInterest,
       status: leads.leadsquaredSyncStatus, error: leads.leadsquaredSyncError,
+      score: leads.engagementScore, temperature: leads.leadTemperature, fit: leads.leadFit, reasons: leads.scoreReasons,
     }).from(leads).where(and(
       eq(leads.businessAccountId, accountId),
       leadHasContact,
@@ -162,6 +178,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
         email: l.email || null,
         course: (l.conversationId && courses.get(l.conversationId)) || null,
         courseByAi: false,
+        score: scoreView(l),
         topics: Array.isArray(l.topics) ? l.topics.filter(t => typeof t === "string" && !/^via\b/i.test(t)) : [],
         createdAt: iso(l.createdAt),
         reason: websiteCrm ? reasonFor(l.status) : "no_crm",
@@ -178,6 +195,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
         phone: whatsappLeads.customerPhone, senderPhone: whatsappLeads.senderPhone, email: whatsappLeads.customerEmail,
         extracted: whatsappLeads.extractedData, receivedAt: whatsappLeads.receivedAt,
         status: whatsappLeads.leadsquaredSyncStatus, error: whatsappLeads.leadsquaredSyncError,
+        score: whatsappLeads.engagementScore, temperature: whatsappLeads.leadTemperature, fit: whatsappLeads.leadFit, reasons: whatsappLeads.scoreReasons,
       }).from(whatsappLeads).where(and(
         eq(whatsappLeads.businessAccountId, accountId),
         sql`${whatsappLeads.status} <> 'message_only'`,
@@ -208,6 +226,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
           email: l.email || pickText(data, "email", "customer_email") || null,
           course: whatsappCourse(data, courseKeys),
           courseByAi: false,
+          score: scoreView(l),
           topics: [],
           createdAt: iso(l.receivedAt),
           reason: whatsappCrm ? reasonFor(l.status) : "no_crm",
@@ -261,23 +280,44 @@ export async function groupLeadAccount(groupId: string, ref: LeadRef): Promise<s
   return member ? row.accountId : null;
 }
 
-export interface CourseResult extends LeadRef { course: string | null; status: "ready" | "no_key" | "nothing" | "not_found" }
+export interface CourseResult extends LeadRef { course: string | null; score: LeadScoreView | null; status: "ready" | "no_key" | "nothing" | "not_found" }
 
-/** Writes the AI lead story where it is missing or out of date (a few at a time) and returns the courses. */
+/**
+ * Writes the AI lead story where it is missing or out of date (a few at a time), then scores the lead
+ * again (the course it found counts), and returns course + score.
+ */
 export async function ensureCourses(groupId: string, refs: LeadRef[]): Promise<CourseResult[]> {
   const { ensureLeadStory } = await import("./leadTimelineService");
+  const { rescoreWebsiteLeads, rescoreWhatsappLeads } = await import("./leadScoringService");
+  const rescore = async (accountId: string, ref: LeadRef): Promise<LeadScoreView | null> => {
+    try {
+      const map = ref.channel === "website" ? await rescoreWebsiteLeads(accountId, [ref.id]) : await rescoreWhatsappLeads(accountId, [ref.id]);
+      return (map.get(ref.id) as LeadScoreView | undefined) ?? null;
+    } catch (err: any) {
+      console.warn("[Unsynced leads] score failed:", err?.message);
+      return null;
+    }
+  };
   const out: CourseResult[] = [];
   const queue = [...refs];
   const worker = async () => {
     for (let ref = queue.shift(); ref; ref = queue.shift()) {
       try {
         const accountId = await groupLeadAccount(groupId, ref);
-        if (!accountId) { out.push({ ...ref, course: null, status: "not_found" }); continue; }
-        const { story, status } = await ensureLeadStory(accountId, ref);
-        out.push({ ...ref, course: story?.course?.trim() || null, status });
+        if (!accountId) { out.push({ ...ref, course: null, score: null, status: "not_found" }); continue; }
+        let course: string | null = null;
+        let status: CourseResult["status"] = "no_key";
+        try {
+          const res = await ensureLeadStory(accountId, ref);
+          course = res.story?.course?.trim() || null;
+          status = res.status;
+        } catch (err: any) {
+          console.warn("[Unsynced leads] course failed:", err?.message);
+        }
+        out.push({ ...ref, course, score: await rescore(accountId, ref), status });
       } catch (err: any) {
-        console.warn("[Unsynced leads] course failed:", err?.message);
-        out.push({ ...ref, course: null, status: "no_key" });
+        console.warn("[Unsynced leads] lead failed:", err?.message);
+        out.push({ ...ref, course: null, score: null, status: "no_key" });
       }
     }
   };

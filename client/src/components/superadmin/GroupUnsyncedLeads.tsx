@@ -9,6 +9,8 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiRequest } from "@/lib/queryClient";
+import { TemperatureBadge } from "@/components/leads/UnifiedLeadParts";
+import type { LeadScoreView } from "@shared/leadTimeline";
 
 /** Super admin → account group → "Unsynced leads" (server/services/groupUnsyncedLeads.ts). */
 
@@ -25,6 +27,7 @@ interface Row {
   email: string | null;
   course: string | null;
   courseByAi: boolean;
+  score: LeadScoreView | null;
   topics: string[];
   createdAt: string | null;
   reason: Reason;
@@ -79,9 +82,9 @@ function downloadCsv(rows: Row[], fileName: string) {
     const s = String(v ?? "");
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const header = ["Name", "Mobile", "WhatsApp number", "Email", "Course", "Chat topics", "Account", "Channel", "Date", "Status", "Error"];
+  const header = ["Name", "Mobile", "WhatsApp number", "Email", "Course", "Score", "Hot / warm / cold", "Chat topics", "Account", "Channel", "Date", "Status", "Error"];
   const lines = rows.map(r => [
-    r.name, r.phone, r.whatsapp, r.email, r.course, r.topics.join(", "), r.accountName,
+    r.name, r.phone, r.whatsapp, r.email, r.course, r.score ? String(r.score.score) : "", r.score ? r.score.temperature : "", r.topics.join(", "), r.accountName,
     r.channel === "whatsapp" ? "WhatsApp" : "Website", r.createdAt ? new Date(r.createdAt).toLocaleString("en-IN") : "",
     REASONS[r.reason].label, r.error,
   ].map(cell).join(","));
@@ -97,7 +100,7 @@ function downloadCsv(rows: Row[], fileName: string) {
 const PAGE_SIZE = 25;
 const COURSE_BATCH = 5;
 
-type CourseState = { course: string | null; status: "ready" | "no_key" | "nothing" | "not_found" };
+type CourseState = { course: string | null; score: LeadScoreView | null; status: "ready" | "no_key" | "nothing" | "not_found" };
 type LeadRef = { channel: Row["channel"]; id: string };
 const keyOf = (r: LeadRef) => `${r.channel}:${r.id}`;
 
@@ -132,7 +135,7 @@ function ChannelLine({ channel }: { channel: Row["channel"] }) {
 }
 
 /** Centred pop-up with the lead's whole chat (and what the AI made of it). */
-function ChatDialog({ groupId, row, course, onClose }: { groupId: string; row: Row | null; course: string | null; onClose: () => void }) {
+function ChatDialog({ groupId, row, course, score, onClose }: { groupId: string; row: Row | null; course: string | null; score: LeadScoreView | null; onClose: () => void }) {
   const { data, isLoading, isError } = useQuery<LeadChat>({
     queryKey: ["/api/super-admin/account-groups", groupId, "unsynced-leads", "chat", row?.channel, row?.id],
     queryFn: () => apiRequest("GET", `/api/super-admin/account-groups/${groupId}/unsynced-leads/${row!.channel}/${row!.id}/chat`),
@@ -143,7 +146,7 @@ function ChatDialog({ groupId, row, course, onClose }: { groupId: string; row: R
     <Dialog open={!!row} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 p-0">
         <DialogHeader className="space-y-1 border-b px-5 py-4 text-left">
-          <DialogTitle className="text-base">{row?.name || data?.name || "No name"}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2 text-base">{row?.name || data?.name || "No name"}{score && <TemperatureBadge score={score} />}</DialogTitle>
           <DialogDescription asChild>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
               {row && <ChannelLine channel={row.channel} />}
@@ -194,6 +197,8 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
   const [channel, setChannel] = useState("all");
   const [reason, setReason] = useState("all");
   const [search, setSearch] = useState("");
+  const [temperature, setTemperature] = useState("all");
+  const [order, setOrder] = useState<"newest" | "hottest">("newest");
   const [page, setPage] = useState(0);
   const [chatRow, setChatRow] = useState<Row | null>(null);
   // Courses read by AI on this visit, and the rows being read now.
@@ -213,20 +218,24 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
   });
 
   const courseOf = (r: Row) => courses.get(keyOf(r))?.course || r.course;
+  const scoreOf = (r: Row) => courses.get(keyOf(r))?.score || r.score;
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, "");
-    return (data?.rows ?? []).filter(r =>
+    const list = (data?.rows ?? []).filter(r =>
       (account === "all" || r.businessAccountId === account)
       && (channel === "all" || r.channel === channel)
       && (reason === "all" || r.reason === reason)
+      && (temperature === "all" || r.score?.temperature === temperature)
       && (!q || [r.name, r.email, courses.get(keyOf(r))?.course || r.course, r.accountName, ...r.topics].some(v => v?.toLowerCase().includes(q))
         || (qDigits.length >= 3 && [r.phone, r.whatsapp].some(v => v?.replace(/\D/g, "").includes(qDigits)))));
-  }, [data, account, channel, reason, search, courses]);
+    // Hottest first by the score the list came with, so rows don't jump while their score refreshes.
+    return order === "hottest" ? [...list].sort((a, b) => (b.score?.score ?? -1) - (a.score?.score ?? -1)) : list;
+  }, [data, account, channel, reason, temperature, order, search, courses]);
 
   // Back to the first page when the choice changes.
-  useEffect(() => setPage(0), [range, account, channel, reason, search]);
+  useEffect(() => setPage(0), [range, account, channel, reason, temperature, order, search]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   const pageRows = useMemo(() => rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE), [rows, current]);
@@ -242,7 +251,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
       apiRequest<{ courses: (LeadRef & CourseState)[] }>("POST", `/api/super-admin/account-groups/${groupId}/unsynced-leads/courses`, { leads: batch })
         .then(res => setCourses(prev => {
           const next = new Map(prev);
-          res.courses.forEach(c => next.set(keyOf(c), { course: c.course, status: c.status }));
+          res.courses.forEach(c => next.set(keyOf(c), { course: c.course, score: c.score, status: c.status }));
           return next;
         }))
         .catch(() => { /* the row keeps the course it had */ })
@@ -265,7 +274,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold text-gray-900">Unsynced leads</h2>
-        <p className="text-sm text-gray-500">Website and WhatsApp leads of this group that are not in LeadSquared. Full mobile numbers and emails are shown. The course is read by AI from the chat.</p>
+        <p className="text-sm text-gray-500">Website and WhatsApp leads of this group that are not in LeadSquared. Full mobile numbers and emails are shown. The course is read by AI from the chat; the score shows how engaged they are (hover it for why).</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -299,11 +308,27 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
             ))}
           </SelectContent>
         </Select>
+        <Select value={temperature} onValueChange={setTemperature}>
+          <SelectTrigger className="w-[160px]" data-testid="unsynced-temperature"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Hot, warm, cold</SelectItem>
+            <SelectItem value="hot">Hot only</SelectItem>
+            <SelectItem value="warm">Warm only</SelectItem>
+            <SelectItem value="cold">Cold only</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={order} onValueChange={v => setOrder(v as "newest" | "hottest")}>
+          <SelectTrigger className="w-[150px]" data-testid="unsynced-order"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="newest">Newest first</SelectItem>
+            <SelectItem value="hottest">Hottest first</SelectItem>
+          </SelectContent>
+        </Select>
         <Button
           variant="outline"
           disabled={!rows.length}
           title="Courses not read yet are left as found so far"
-          onClick={() => downloadCsv(rows.map(r => ({ ...r, course: courseOf(r) })), `unsynced-leads-${(groupName || "group").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()}.csv`)}
+          onClick={() => downloadCsv(rows.map(r => ({ ...r, course: courseOf(r), score: scoreOf(r) })), `unsynced-leads-${(groupName || "group").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()}.csv`)}
           data-testid="unsynced-download"
         >
           <Download className="mr-2 h-4 w-4" />Download
@@ -330,6 +355,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
                   <thead className="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
                     <tr>
                       <th className="px-4 py-2.5">Name</th>
+                      <th className="px-4 py-2.5">Score</th>
                       <th className="px-4 py-2.5">Mobile</th>
                       <th className="px-4 py-2.5">Course</th>
                       <th className="px-4 py-2.5">Email</th>
@@ -345,6 +371,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
                       const course = courseOf(r);
                       const state = courses.get(k);
                       const busy = reading.has(k);
+                      const score = scoreOf(r);
                       return (
                         <tr key={k} className="align-top hover:bg-gray-50/60" data-testid={`unsynced-row-${r.id}`}>
                           <td className="px-4 py-3">
@@ -352,6 +379,9 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
                               {r.name || "No name"}
                             </button>
                             <div className="mt-0.5"><ChannelLine channel={r.channel} /></div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3" data-testid={`unsynced-score-${r.id}`}>
+                            {score ? <TemperatureBadge score={score} /> : busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" /> : <span className="text-gray-400">—</span>}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 font-mono text-gray-900">
                             {r.phone || "—"}
@@ -405,7 +435,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
         </CardContent>
       </Card>
 
-      <ChatDialog groupId={groupId} row={chatRow} course={chatRow ? courseOf(chatRow) : null} onClose={() => setChatRow(null)} />
+      <ChatDialog groupId={groupId} row={chatRow} course={chatRow ? courseOf(chatRow) : null} score={chatRow ? scoreOf(chatRow) : null} onClose={() => setChatRow(null)} />
     </div>
   );
 }
