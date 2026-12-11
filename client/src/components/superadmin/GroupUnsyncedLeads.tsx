@@ -33,6 +33,8 @@ interface Row {
   createdAt: string | null;
   reason: Reason;
   error: string | null;
+  /** The same person's other unsynced leads (same mobile); this row is the newest. */
+  otherEnquiries: { id: string; channel: "website" | "whatsapp"; businessAccountId: string; accountName: string; createdAt: string | null }[];
 }
 
 interface Result {
@@ -117,12 +119,17 @@ function ChannelLine({ channel }: { channel: Row["channel"] }) {
 
 /** Centred pop-up with the lead's whole chat (and what the AI made of it). */
 function ChatDialog({ groupId, row, course, score, onClose }: { groupId: string; row: Row | null; course: string | null; score: LeadScoreView | null; onClose: () => void }) {
+  // The person's enquiries (this row is the newest); the pop-up shows one chat at a time.
+  const enquiries = row ? [{ id: row.id, channel: row.channel, accountName: row.accountName, createdAt: row.createdAt }, ...row.otherEnquiries] : [];
+  const [picked, setPicked] = useState(0);
+  useEffect(() => setPicked(0), [row?.id]);
+  const current = enquiries[Math.min(picked, Math.max(0, enquiries.length - 1))];
   const { data, isLoading, isError } = useQuery<LeadChat>({
-    queryKey: ["/api/super-admin/account-groups", groupId, "unsynced-leads", "chat", row?.channel, row?.id],
-    queryFn: () => apiRequest("GET", `/api/super-admin/account-groups/${groupId}/unsynced-leads/${row!.channel}/${row!.id}/chat`),
-    enabled: !!row,
+    queryKey: ["/api/super-admin/account-groups", groupId, "unsynced-leads", "chat", current?.channel, current?.id],
+    queryFn: () => apiRequest("GET", `/api/super-admin/account-groups/${groupId}/unsynced-leads/${current!.channel}/${current!.id}/chat`),
+    enabled: !!current,
   });
-  const shownCourse = course || data?.story?.course || null;
+  const shownCourse = (picked === 0 ? course : null) || data?.story?.course || null;
   return (
     <Dialog open={!!row} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 p-0">
@@ -130,13 +137,29 @@ function ChatDialog({ groupId, row, course, score, onClose }: { groupId: string;
           <DialogTitle className="flex items-center gap-2 text-base">{row?.name || data?.name || "No name"}{score && <TemperatureBadge score={score} />}</DialogTitle>
           <DialogDescription asChild>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
-              {row && <ChannelLine channel={row.channel} />}
+              {current && <ChannelLine channel={current.channel} />}
               {row?.phone && <span className="font-mono">{row.phone}</span>}
               {row?.email && <span>{row.email}</span>}
-              {row && <span className="text-gray-500">{row.accountName}</span>}
+              {current && <span className="text-gray-500">{current.accountName}</span>}
             </div>
           </DialogDescription>
         </DialogHeader>
+        {enquiries.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b px-5 py-2.5 text-xs">
+            <span className="mr-1 text-gray-500">{enquiries.length} enquiries:</span>
+            {enquiries.map((e, i) => (
+              <button
+                key={`${e.channel}:${e.id}`}
+                type="button"
+                onClick={() => setPicked(i)}
+                className={`rounded-full border px-2.5 py-1 ${i === picked ? "border-violet-300 bg-violet-50 font-medium text-violet-800" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}
+                data-testid={`unsynced-enquiry-${i}`}
+              >
+                {e.channel === "whatsapp" ? "WhatsApp" : "Website"} · {when(e.createdAt)}{enquiries.some(x => x.accountName !== e.accountName) ? ` · ${e.accountName}` : ""}
+              </button>
+            ))}
+          </div>
+        )}
         {(shownCourse || data?.story?.summary) && (
           <div className="space-y-1 border-b bg-violet-50/50 px-5 py-3 text-sm">
             {shownCourse && <p><span className="text-gray-500">Course: </span><span className="font-medium text-gray-900">{shownCourse}</span></p>}
@@ -285,7 +308,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold text-gray-900">Unsynced leads</h2>
-        <p className="text-sm text-gray-500">Website and WhatsApp leads of this group that are not in LeadSquared. Full mobile numbers and emails are shown. The course is read by AI from the chat; the score shows how engaged they are (hover it for why).</p>
+        <p className="text-sm text-gray-500">Website and WhatsApp leads of this group whose mobile is not in LeadSquared yet, one row per mobile. Leads with no mobile are left out. Full mobile numbers and emails are shown. The course is read by AI from the chat; the score shows how engaged they are (hover it for why).</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -388,7 +411,17 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
                             <button type="button" className="text-left font-medium text-gray-900 hover:text-violet-700 hover:underline" onClick={() => setChatRow(r)}>
                               {r.name || "No name"}
                             </button>
-                            <div className="mt-0.5"><ChannelLine channel={r.channel} /></div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <ChannelLine channel={r.channel} />
+                              {r.otherEnquiries.length > 0 && (
+                                <span
+                                  className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
+                                  title={r.otherEnquiries.map(e => `${e.channel === "whatsapp" ? "WhatsApp" : "Website"} · ${when(e.createdAt)} · ${e.accountName}`).join("\n")}
+                                >
+                                  {r.otherEnquiries.length + 1} enquiries
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3" data-testid={`unsynced-score-${r.id}`}>
                             {score ? <TemperatureBadge score={score} /> : busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" /> : <span className="text-gray-400">—</span>}

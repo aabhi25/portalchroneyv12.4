@@ -8,6 +8,11 @@
  * waiting for a journey step, mobile looks wrong, not qualified), plus every lead of an account
  * that has no LeadSquared connection at all.
  *
+ * Only people not in LeadSquared at all: a lead is left out when it has no mobile (email only), or
+ * when another lead of any account of the group with the same mobile (last 10 digits, website or
+ * WhatsApp) is synced. One row per mobile: the newest lead, with the person's other unsynced
+ * enquiries listed on it.
+ *
  * Course: read by AI from the person's whole history (website chat, WhatsApp, calls, the answers
  * they gave) — the "course" of the lead story (leadTimelineService, cached in lead_stories). The
  * list gives the cached one; the page asks for the rows it shows (ensureCourses), which writes the
@@ -45,6 +50,8 @@ export interface UnsyncedLeadRow {
   createdAt: string | null;
   reason: UnsyncedReason;
   error: string | null;
+  /** The same person's other unsynced leads (same mobile), newest first; this row is the newest. */
+  otherEnquiries: { id: string; channel: "website" | "whatsapp"; businessAccountId: string; accountName: string; createdAt: string | null }[];
 }
 
 export interface UnsyncedLeadsResult {
@@ -150,7 +157,6 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
     const settings = await storage.getWidgetSettings(accountId);
     const websiteCrm = isLeadSquaredConfigured(settings as any);
     const whatsappCrm = isLeadSquaredConfigured(whatsappLsqConnection(settings) as any);
-    let count = 0;
 
     // ── Website leads ─────────────────────────────────────────────────────────
     const web = await db.select({
@@ -184,8 +190,8 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
         createdAt: iso(l.createdAt),
         reason: websiteCrm ? reasonFor(l.status) : "no_crm",
         error: websiteCrm ? l.error || null : null,
+        otherEnquiries: [],
       });
-      count++;
     }
 
     // ── WhatsApp leads (only when WhatsApp is on for the account) ─────────────
@@ -232,18 +238,74 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
           createdAt: iso(l.receivedAt),
           reason: whatsappCrm ? reasonFor(l.status) : "no_crm",
           error: whatsappCrm ? l.error || null : null,
+          otherEnquiries: [],
         });
-        count++;
       }
     }
 
-    accounts.push({ businessAccountId: accountId, name: accountName, crmReady: websiteCrm || whatsappCrm, count });
+    accounts.push({ businessAccountId: accountId, name: accountName, crmReady: websiteCrm || whatsappCrm, count: 0 });
   }
 
   rows.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-  const shown = rows.slice(0, MAX_ROWS);
+  const people = await onePerPerson(rows, members.map(m => m.businessAccountId));
+  for (const a of accounts) a.count = people.filter(r => r.businessAccountId === a.businessAccountId).length;
+  const shown = people.slice(0, MAX_ROWS);
   await applyStoryCourses(shown);
-  return { rows: shown, total: rows.length, truncated: rows.length > MAX_ROWS, accounts };
+  return { rows: shown, total: people.length, truncated: people.length > MAX_ROWS, accounts };
+}
+
+/** Last 10 digits of a lead's mobile numbers (the one they gave, the WhatsApp one); short ones are not mobiles. */
+function mobileKeys(r: UnsyncedLeadRow): string[] {
+  return unique([r.phone, r.whatsapp].map(v => digits(v)).filter(d => d.length >= 8).map(d => d.slice(-10)));
+}
+
+/** Mobiles (last 10 digits) that some lead of these accounts already has in LeadSquared. */
+async function syncedMobiles(accountIds: string[], keys: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!accountIds.length || !keys.length) return out;
+  for (let i = 0; i < keys.length; i += 1000) {
+    const part = keys.slice(i, i + 1000);
+    const list = sql.join(part.map(k => sql`${k}`), sql`, `);
+    const web = await db.select({ key: sql<string>`${key10(sql`${leads.phone}`)}` }).from(leads).where(and(
+      inArray(leads.businessAccountId, accountIds),
+      eq(leads.leadsquaredSyncStatus, "synced"),
+      sql`${key10(sql`${leads.phone}`)} IN (${list})`,
+    ));
+    web.forEach(r => out.add(r.key));
+    const wa = await db.select({
+      customer: sql<string>`${key10(sql`${whatsappLeads.customerPhone}`)}`,
+      sender: sql<string>`${key10(sql`${whatsappLeads.senderPhone}`)}`,
+    }).from(whatsappLeads).where(and(
+      inArray(whatsappLeads.businessAccountId, accountIds),
+      eq(whatsappLeads.leadsquaredSyncStatus, "synced"),
+      or(sql`${key10(sql`${whatsappLeads.customerPhone}`)} IN (${list})`, sql`${key10(sql`${whatsappLeads.senderPhone}`)} IN (${list})`),
+    ));
+    wa.forEach(r => { out.add(r.customer); out.add(r.sender); });
+  }
+  return out;
+}
+
+/**
+ * Leaves out leads with no mobile and people already in LeadSquared (another lead with that mobile
+ * is synced), then keeps one row per mobile: the newest (rows come newest first), the rest listed on it.
+ */
+async function onePerPerson(rows: UnsyncedLeadRow[], accountIds: string[]): Promise<UnsyncedLeadRow[]> {
+  const withMobile = rows.map(r => ({ r, keys: mobileKeys(r) })).filter(x => x.keys.length);
+  const synced = await syncedMobiles(accountIds, unique(withMobile.flatMap(x => x.keys)));
+  const byKey = new Map<string, UnsyncedLeadRow>();
+  const out: UnsyncedLeadRow[] = [];
+  for (const { r, keys } of withMobile) {
+    if (keys.some(k => synced.has(k))) continue;
+    const first = keys.map(k => byKey.get(k)).find(Boolean);
+    if (first) {
+      first.otherEnquiries.push({ id: r.id, channel: r.channel, businessAccountId: r.businessAccountId, accountName: r.accountName, createdAt: r.createdAt });
+      keys.forEach(k => { if (!byKey.has(k)) byKey.set(k, first); });
+      continue;
+    }
+    keys.forEach(k => byKey.set(k, r));
+    out.push(r);
+  }
+  return out;
 }
 
 /** Courses the AI lead story already found (one query per 500 rows). */
