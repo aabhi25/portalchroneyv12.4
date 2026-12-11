@@ -11,6 +11,7 @@ import dns from "dns/promises";
 import type { Request } from "express";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
+import { publicWidgetSettingsCache } from "../lib/publicWidgetSettingsCache";
 import { agencies, businessAccounts, type Agency } from "@shared/schema";
 import { agencyPublicBrand, PLATFORM_BRAND, type PublicBrand } from "@shared/agency";
 
@@ -36,6 +37,8 @@ const hostCache = new Map<string, { agency: Agency | null; at: number }>();
 
 export function clearAgencyHostCache(): void {
   hostCache.clear();
+  // Agency branding is part of its clients' widget settings (footer, header, logo).
+  publicWidgetSettingsCache.clear();
 }
 
 /** The active agency whose own address this host is, or null. */

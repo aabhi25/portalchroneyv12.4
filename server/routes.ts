@@ -177,6 +177,7 @@ import { modelClosed } from "@shared/aiModelMove";
 import { friendlyTryOnError, generateOpenAiTryOn, tryOnPromptFor } from "./services/tryOn";
 import { runWithContext } from "./lib/requestContext";
 import { trackTimer, onShutdown } from "./lib/lifecycle";
+import { publicWidgetSettingsCache } from "./lib/publicWidgetSettingsCache";
 
 const execAsync = promisify(exec);
 
@@ -27746,133 +27747,143 @@ Be constructive and helpful. Return ONLY valid JSON.`;
 
   // Widget Settings routes
   // Public endpoint for widget settings (used by embed iframe)
+  // Everything the website widget needs on load, for one account. Every visitor on every customer
+  // site asks for this, and it takes ~10 lookups, so answers are kept briefly (publicWidgetSettingsCache).
+  async function buildPublicWidgetSettings(businessAccountId: string) {
+    let settings = await storage.getWidgetSettings(businessAccountId);
+    
+    // If no settings exist, create default ones
+    if (!settings) {
+      settings = await storage.upsertWidgetSettings(businessAccountId, {});
+    }
+
+    // Get business account to check if voice mode and visual search are enabled
+    const businessAccount = await storage.getBusinessAccount(businessAccountId);
+    const voiceModeEnabled = businessAccount?.voiceModeEnabled === "true";
+    // Photo search is offered only when it can run: switched on and a Gemini key (the account's or the platform's).
+    const visualSearchEnabled = businessAccount?.visualSearchEnabled === "true"
+      && !!(await (await import("./services/geminiKeys")).resolveGeminiKey(businessAccount!));
+
+    // Force chat-only mode when voice mode is disabled
+    const chatMode = !voiceModeEnabled ? "chat-only" : (settings.chatMode || "both");
+
+    const jobPortalEnabled = businessAccount?.jobPortalEnabled === 'true';
+    const k12EducationEnabled = businessAccount?.k12EducationEnabled === 'true';
+    const k12ImageUploadEnabled = businessAccount?.k12ImageUploadEnabled === 'true';
+
+    // Task #23: pre-chat OTP gate — widget reads this to decide whether to
+    // show the phone-entry modal before unlocking the composer. We piggy-back
+    // on this endpoint (already fetched on widget mount) to avoid an extra
+    // round-trip. Fails open: derivePreChatOtpGate returns active=false on
+    // any error, so the widget behaves exactly as it does today.
+    const { derivePreChatOtpGate, derivePreChatCaptchaGate } = await import('./services/otp');
+    const preChatGate = await derivePreChatOtpGate(businessAccountId);
+    // CAPTCHA gate is mutually exclusive with OTP. Exposes the PUBLIC site key
+    // (safe to ship to the browser) + provider so the widget can render the
+    // reCAPTCHA v2 checkbox in the pre-chat modal.
+    const captchaGate = await derivePreChatCaptchaGate(businessAccountId);
+
+    // SECURITY: never leak the encrypted CAPTCHA secret key (or its presence)
+    // through this public endpoint. Strip it from the spread.
+    const { captchaSecretKeyEnc: _captchaSecretKeyEnc, ...publicSettings } = settings as any;
+    // Nor any connected-app login (CRM keys, UDS links that carry the ickey, store tokens): this
+    // endpoint is open to every website visitor, and the widget uses none of them.
+    for (const key of Object.keys(publicSettings)) {
+      if (PRIVATE_WIDGET_SETTING.test(key)) delete publicSettings[key];
+    }
+
+    // WhatsApp buttons: a number the business typed wins; when none is set, the connected
+    // WhatsApp AI number is used (so replies are automatic and the chat carries over).
+    try {
+      const usable = (v: unknown) => String(v || '').replace(/\D/g, '').length >= 8;
+      if (!usable(publicSettings.whatsappWidgetNumber) || !usable(publicSettings.whatsappOrderNumber)) {
+        const { getConnectedWhatsappNumber } = await import('./services/whatsappHandoffService');
+        const connected = await getConnectedWhatsappNumber(businessAccountId);
+        if (connected && !usable(publicSettings.whatsappWidgetNumber)) publicSettings.whatsappWidgetNumber = connected;
+        if (connected && !usable(publicSettings.whatsappOrderNumber)) publicSettings.whatsappOrderNumber = connected;
+      }
+    } catch (err) {
+      console.error('[Widget Settings] WhatsApp number fallback failed (non-fatal):', err);
+    }
+
+    // Agency clients: the widget footer names the agency (or nothing) instead of us.
+    // Agency clients never show our name or logo: the default header becomes the business's name
+    // and the default avatar the agency's logo (or a plain icon).
+    let agencyFooter: ReturnType<typeof import("@shared/agency").agencyWidgetFooter> = null;
+    let agencyWidget: { widgetHeaderText?: string; defaultAvatarUrl: string | null } | null = null;
+    if (businessAccount?.agencyId) {
+      const { getAgency } = await import("./services/agencyService");
+      const { brandOfAgency } = await import("./services/agencyBrandService");
+      const { agencyWidgetFooter, resolveAgencyBranding } = await import("@shared/agency");
+      const agency = await getAgency(businessAccount.agencyId);
+      if (agency) {
+        agencyFooter = agencyWidgetFooter(resolveAgencyBranding(agency.branding, agency.name));
+        agencyWidget = {
+          ...(settings.widgetHeaderText === "Hi Chroney" ? { widgetHeaderText: businessAccount.name } : {}),
+          defaultAvatarUrl: brandOfAgency(agency).logoUrl || null,
+        };
+      }
+    }
+
+    const payload = {
+      ...publicSettings,
+      ...(agencyFooter?.hidden ? { poweredByEnabled: "false" } : {}),
+      ...(agencyFooter && !agencyFooter.hidden ? { poweredByText: agencyFooter.text, poweredByUrl: agencyFooter.url } : {}),
+      ...(agencyWidget ?? {}),
+      voiceModeEnabled,
+      visualSearchEnabled,
+      chatMode,
+      jobPortalEnabled,
+      k12EducationEnabled,
+      k12ImageUploadEnabled,
+      // Design Studio switched on: the chat offers "Design your own jewellery" (shared/designStudio.ts).
+      designStudio: businessAccount?.designStudioEnabled === 'true'
+        ? await (await import('./services/designStudio')).getDesignStudioSettings(businessAccountId)
+            .then(d => ({ label: d.label, tagline: d.tagline, customise: d.customiseProducts, pieces: d.pieces }))
+        : null,
+      requirePreChatOtp: preChatGate.active,
+      phoneValidation: captchaGate.active ? captchaGate.phoneValidation : preChatGate.phoneValidation,
+      // Task #3: expose OTP delivery channel options to the widget so the
+      // pre-chat phone modal can render an SMS/WhatsApp toggle when both
+      // are available. Always present (empty array when gate is inactive).
+      otpChannels: preChatGate.otpChannels,
+      defaultOtpChannel: preChatGate.defaultOtpChannel,
+      // Demo/sample OTP indicator so the widget can show the fixed sample
+      // code hint (no real SMS is sent). True only when the gate is active.
+      otpDemoActive: preChatGate.active && preChatGate.demoMode,
+      // CAPTCHA pre-chat gate (alternative to OTP).
+      requirePreChatCaptcha: captchaGate.active,
+      // True when CAPTCHA was selected but the site/secret key is missing.
+      // The widget keeps the chat locked and shows a "verification
+      // unavailable" notice instead of silently unlocking (fail-closed).
+      captchaMisconfigured: captchaGate.misconfigured,
+      captchaProvider: captchaGate.provider,
+      captchaSiteKey: captchaGate.siteKey,
+      // Live AI avatar button: null unless a super admin enabled it and it can
+      // actually start (key, consent, voice on). Never contains keys.
+      liveAvatar: chatMode !== 'chat-only' ? await getPublicAvatarConfig(businessAccountId, businessAccount ?? null) : null,
+      // AI tutor (lessons with a live board); voice is needed, so not offered in chat-only widgets.
+      aiTutor: chatMode !== 'chat-only' ? await getPublicTutorConfig(businessAccountId) : { enabled: false },
+      // Reply languages the business allows on the website (dropdown limited to them, default
+      // pre-selected). null = any language (widget unchanged).
+      replyLanguages: publicReplyLanguages(await getLanguagePolicy(businessAccountId, 'website')),
+    };
+    return { payload, settings, businessAccount };
+  }
+
   app.get("/api/widget-settings/public", async (req, res) => {
     try {
       const businessAccountId = req.query.businessAccountId as string;
       if (!businessAccountId) {
         return res.status(400).json({ error: "Business account ID required" });
       }
-
-      let settings = await storage.getWidgetSettings(businessAccountId);
-      
-      // If no settings exist, create default ones
-      if (!settings) {
-        settings = await storage.upsertWidgetSettings(businessAccountId, {});
-      }
-
-      // Get business account to check if voice mode and visual search are enabled
-      const businessAccount = await storage.getBusinessAccount(businessAccountId);
+      const { payload, settings, businessAccount } = await publicWidgetSettingsCache.get(
+        businessAccountId,
+        () => buildPublicWidgetSettings(businessAccountId),
+      );
       // The widget is loading: warm the business context for the first message (fire-and-forget).
       warmChatContextOnOpen(businessAccountId, settings, businessAccount);
-      const voiceModeEnabled = businessAccount?.voiceModeEnabled === "true";
-      // Photo search is offered only when it can run: switched on and a Gemini key (the account's or the platform's).
-      const visualSearchEnabled = businessAccount?.visualSearchEnabled === "true"
-        && !!(await (await import("./services/geminiKeys")).resolveGeminiKey(businessAccount!));
-
-      // Force chat-only mode when voice mode is disabled
-      const chatMode = !voiceModeEnabled ? "chat-only" : (settings.chatMode || "both");
-
-      const jobPortalEnabled = businessAccount?.jobPortalEnabled === 'true';
-      const k12EducationEnabled = businessAccount?.k12EducationEnabled === 'true';
-      const k12ImageUploadEnabled = businessAccount?.k12ImageUploadEnabled === 'true';
-
-      // Task #23: pre-chat OTP gate — widget reads this to decide whether to
-      // show the phone-entry modal before unlocking the composer. We piggy-back
-      // on this endpoint (already fetched on widget mount) to avoid an extra
-      // round-trip. Fails open: derivePreChatOtpGate returns active=false on
-      // any error, so the widget behaves exactly as it does today.
-      const { derivePreChatOtpGate, derivePreChatCaptchaGate } = await import('./services/otp');
-      const preChatGate = await derivePreChatOtpGate(businessAccountId);
-      // CAPTCHA gate is mutually exclusive with OTP. Exposes the PUBLIC site key
-      // (safe to ship to the browser) + provider so the widget can render the
-      // reCAPTCHA v2 checkbox in the pre-chat modal.
-      const captchaGate = await derivePreChatCaptchaGate(businessAccountId);
-
-      // SECURITY: never leak the encrypted CAPTCHA secret key (or its presence)
-      // through this public endpoint. Strip it from the spread.
-      const { captchaSecretKeyEnc: _captchaSecretKeyEnc, ...publicSettings } = settings as any;
-      // Nor any connected-app login (CRM keys, UDS links that carry the ickey, store tokens): this
-      // endpoint is open to every website visitor, and the widget uses none of them.
-      for (const key of Object.keys(publicSettings)) {
-        if (PRIVATE_WIDGET_SETTING.test(key)) delete publicSettings[key];
-      }
-
-      // WhatsApp buttons: a number the business typed wins; when none is set, the connected
-      // WhatsApp AI number is used (so replies are automatic and the chat carries over).
-      try {
-        const usable = (v: unknown) => String(v || '').replace(/\D/g, '').length >= 8;
-        if (!usable(publicSettings.whatsappWidgetNumber) || !usable(publicSettings.whatsappOrderNumber)) {
-          const { getConnectedWhatsappNumber } = await import('./services/whatsappHandoffService');
-          const connected = await getConnectedWhatsappNumber(businessAccountId);
-          if (connected && !usable(publicSettings.whatsappWidgetNumber)) publicSettings.whatsappWidgetNumber = connected;
-          if (connected && !usable(publicSettings.whatsappOrderNumber)) publicSettings.whatsappOrderNumber = connected;
-        }
-      } catch (err) {
-        console.error('[Widget Settings] WhatsApp number fallback failed (non-fatal):', err);
-      }
-
-      // Agency clients: the widget footer names the agency (or nothing) instead of us.
-      // Agency clients never show our name or logo: the default header becomes the business's name
-      // and the default avatar the agency's logo (or a plain icon).
-      let agencyFooter: ReturnType<typeof import("@shared/agency").agencyWidgetFooter> = null;
-      let agencyWidget: { widgetHeaderText?: string; defaultAvatarUrl: string | null } | null = null;
-      if (businessAccount?.agencyId) {
-        const { getAgency } = await import("./services/agencyService");
-        const { brandOfAgency } = await import("./services/agencyBrandService");
-        const { agencyWidgetFooter, resolveAgencyBranding } = await import("@shared/agency");
-        const agency = await getAgency(businessAccount.agencyId);
-        if (agency) {
-          agencyFooter = agencyWidgetFooter(resolveAgencyBranding(agency.branding, agency.name));
-          agencyWidget = {
-            ...(settings.widgetHeaderText === "Hi Chroney" ? { widgetHeaderText: businessAccount.name } : {}),
-            defaultAvatarUrl: brandOfAgency(agency).logoUrl || null,
-          };
-        }
-      }
-
-      res.json({
-        ...publicSettings,
-        ...(agencyFooter?.hidden ? { poweredByEnabled: "false" } : {}),
-        ...(agencyFooter && !agencyFooter.hidden ? { poweredByText: agencyFooter.text, poweredByUrl: agencyFooter.url } : {}),
-        ...(agencyWidget ?? {}),
-        voiceModeEnabled,
-        visualSearchEnabled,
-        chatMode,
-        jobPortalEnabled,
-        k12EducationEnabled,
-        k12ImageUploadEnabled,
-        // Design Studio switched on: the chat offers "Design your own jewellery" (shared/designStudio.ts).
-        designStudio: businessAccount?.designStudioEnabled === 'true'
-          ? await (await import('./services/designStudio')).getDesignStudioSettings(businessAccountId)
-              .then(d => ({ label: d.label, tagline: d.tagline, customise: d.customiseProducts, pieces: d.pieces }))
-          : null,
-        requirePreChatOtp: preChatGate.active,
-        phoneValidation: captchaGate.active ? captchaGate.phoneValidation : preChatGate.phoneValidation,
-        // Task #3: expose OTP delivery channel options to the widget so the
-        // pre-chat phone modal can render an SMS/WhatsApp toggle when both
-        // are available. Always present (empty array when gate is inactive).
-        otpChannels: preChatGate.otpChannels,
-        defaultOtpChannel: preChatGate.defaultOtpChannel,
-        // Demo/sample OTP indicator so the widget can show the fixed sample
-        // code hint (no real SMS is sent). True only when the gate is active.
-        otpDemoActive: preChatGate.active && preChatGate.demoMode,
-        // CAPTCHA pre-chat gate (alternative to OTP).
-        requirePreChatCaptcha: captchaGate.active,
-        // True when CAPTCHA was selected but the site/secret key is missing.
-        // The widget keeps the chat locked and shows a "verification
-        // unavailable" notice instead of silently unlocking (fail-closed).
-        captchaMisconfigured: captchaGate.misconfigured,
-        captchaProvider: captchaGate.provider,
-        captchaSiteKey: captchaGate.siteKey,
-        // Live AI avatar button: null unless a super admin enabled it and it can
-        // actually start (key, consent, voice on). Never contains keys.
-        liveAvatar: chatMode !== 'chat-only' ? await getPublicAvatarConfig(businessAccountId, businessAccount ?? null) : null,
-        // AI tutor (lessons with a live board); voice is needed, so not offered in chat-only widgets.
-        aiTutor: chatMode !== 'chat-only' ? await getPublicTutorConfig(businessAccountId) : { enabled: false },
-        // Reply languages the business allows on the website (dropdown limited to them, default
-        // pre-selected). null = any language (widget unchanged).
-        replyLanguages: publicReplyLanguages(await getLanguagePolicy(businessAccountId, 'website')),
-      });
+      res.json(payload);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

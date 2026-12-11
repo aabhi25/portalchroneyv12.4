@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import path from "path";
+import { readPdfTextPages } from "../../lib/pdfTextWorker";
 import { ImageError, MAX_UPLOAD_BYTES, prepareUpload } from "./images";
 import { PdfRenderError, renderPdfPagesToJpegs } from "../pdfRenderer";
 
@@ -102,21 +102,15 @@ export async function docxText(f: IncomingFile): Promise<string> {
 
 /** Text layer of a typed PDF (empty for scanned pages). */
 export async function pdfText(f: IncomingFile): Promise<string> {
-  const pdfjsLib: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const doc = await pdfjsLib.getDocument({
-    data: new Uint8Array(f.data),
-    standardFontDataUrl: path.join(process.cwd(), "node_modules/pdfjs-dist/standard_fonts/"),
-    verbosity: 0,
-  }).promise;
+  // Read on a worker thread so a big PDF doesn't freeze every other request.
+  const { pages } = await readPdfTextPages(f.data, { maxPages: 30 });
   let text = "";
-  for (let p = 1; p <= Math.min(doc.numPages, 30); p++) {
-    const page = await doc.getPage(p);
-    const content = await page.getTextContent();
+  for (const items of pages) {
     let line = "";
     let lastY: number | null = null;
-    for (const item of content.items as any[]) {
-      const y = item.transform?.[5];
-      if (lastY !== null && y !== undefined && Math.abs(y - lastY) > 2) { text += line.trimEnd() + "\n"; line = ""; }
+    for (const item of items) {
+      const y = item.y;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 2) { text += line.trimEnd() + "\n"; line = ""; }
       line += item.str + (item.hasEOL ? "\n" : "");
       lastY = y ?? lastY;
     }

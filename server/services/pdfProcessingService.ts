@@ -10,6 +10,7 @@ import { documentChunks, trainingDocuments } from '../../shared/schema';
 import { eq } from 'drizzle-orm';
 import { createOpenAI, OPENAI_TIMEOUTS } from "../lib/openaiClient";
 import { billedModel } from "../lib/modelMove";
+import { readPdfTextPages } from "../lib/pdfTextWorker";
 
 export interface ProcessedPDFResult {
   extractedText: string;
@@ -42,21 +43,10 @@ export class PDFProcessingService {
   }
 
   private async extractWithPdfjs(uint8Array: Uint8Array): Promise<{ text: string; pageCount: number }> {
-    const pdfjsLib: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const pdfDocument = await pdfjsLib.getDocument({
-      data: uint8Array,
-      standardFontDataUrl: path.join(process.cwd(), 'node_modules/pdfjs-dist/standard_fonts/'),
-      verbosity: 0,
-    }).promise;
-
-    let extractedText = '';
-    for (let pageNum = 1; pageNum <= pdfDocument.numPages; pageNum++) {
-      const page = await pdfDocument.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      const pageText = textContent.items.map((item: any) => item.str).join(' ');
-      extractedText += pageText + '\n';
-    }
-    return { text: extractedText, pageCount: pdfDocument.numPages };
+    // Read on a worker thread so a big PDF doesn't freeze every other request.
+    const { numPages, pages } = await readPdfTextPages(uint8Array);
+    const extractedText = pages.map((items) => items.map((item) => item.str).join(' ') + '\n').join('');
+    return { text: extractedText, pageCount: numPages };
   }
 
   private async extractWithPdfParse(buffer: Buffer): Promise<{ text: string; pageCount: number }> {

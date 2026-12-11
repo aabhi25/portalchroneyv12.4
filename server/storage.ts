@@ -202,6 +202,7 @@ import { isTopscholarAccount } from "./services/topscholar/config";
 import { mergeGroupLeadConfigIntoAccount } from "@shared/leadTrainingConfig";
 import { businessContextCache } from "./services/businessContextCache";
 import { invalidateKnowledgePresence } from "./services/chatContext/knowledgePresence";
+import { publicWidgetSettingsCache } from "./lib/publicWidgetSettingsCache";
 
 /** Per-member outcome of a group publish (see publishGroupTrainingToMembers). */
 export interface GroupPublishMemberResult {
@@ -2556,6 +2557,8 @@ export class DatabaseStorage implements IStorage {
         .set({ ...settingsData, updatedAt: new Date() })
         .where(eq(widgetSettings.businessAccountId, businessAccountId))
         .returning();
+      // The website widget shows the change on its next load, not after the cache expires.
+      publicWidgetSettingsCache.invalidate(businessAccountId);
       return updated;
     } else {
       // Create new with defaults - spread all settingsData to preserve custom fields like leadTrainingConfig
@@ -2570,6 +2573,7 @@ export class DatabaseStorage implements IStorage {
           ...settingsData, // Spread all other fields including leadTrainingConfig
         })
         .returning();
+      publicWidgetSettingsCache.invalidate(businessAccountId);
       return created;
     }
   }

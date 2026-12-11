@@ -1,4 +1,4 @@
-import path from "path";
+import { readPdfTextPages } from "../lib/pdfTextWorker";
 import type OpenAI from "openai";
 import { createOpenAI, OPENAI_TIMEOUTS } from "../lib/openaiClient";
 import { storage } from "../storage";
@@ -49,17 +49,12 @@ async function aiClient(): Promise<{ client: OpenAI; model: string }> {
 
 async function pdfText(buffer: Buffer): Promise<string> {
   try {
-    const pdfjsLib: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const doc = await pdfjsLib.getDocument({
-      data: new Uint8Array(buffer),
-      standardFontDataUrl: path.join(process.cwd(), "node_modules/pdfjs-dist/standard_fonts/"),
-      verbosity: 0,
-    }).promise;
+    // Read on a worker thread so a big PDF doesn't freeze every other request.
+    const { pages } = await readPdfTextPages(buffer, { maxPages: MAX_PAGES });
     let text = "";
-    for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n++) {
-      const content = await (await doc.getPage(n)).getTextContent();
+    for (const items of pages) {
       // Keep the line structure: pdf.js marks the end of each printed line.
-      text += content.items.map((i: any) => `${i.str}${i.hasEOL ? "\n" : " "}`).join("") + "\n\n";
+      text += items.map((i) => `${i.str}${i.hasEOL ? "\n" : " "}`).join("") + "\n\n";
     }
     return text.slice(0, MAX_TEXT_CHARS);
   } catch (e) {
