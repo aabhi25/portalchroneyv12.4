@@ -327,7 +327,7 @@ async function defaultStoryWriter(input: { accountId: string; businessName: stri
         role: "system",
         content:
           `You brief a counsellor at ${input.businessName ? `"${input.businessName}"` : "the business"} about one lead, from everything the lead did across website chat, WhatsApp, AI phone calls and social DMs (oldest first).\n` +
-          `Return JSON only: {"summary": "2-4 plain sentences: who they are, what they want, where things stand", "course": "the course / programme / product they're interested in, with the specialisation or campus if they said one (short, e.g. \"Online MBA - Finance\"), or null", ` +
+          `Return JSON only: {"summary": "2-4 plain sentences: who they are, what they want, where things stand", "course": "the course / programme / product they showed interest in: one they asked about, picked, or were shown and engaged with, with the specialisation or campus if they said one (short, e.g. \"Online MBA - Finance\"); if they are weighing more than one, name them (e.g. \"Online MBA or ACCA\"); null only when no course, programme or product came up at all", ` +
           `"budget": "their budget if they said one, else null", "questions": ["their open questions, short"], "booked": "anything booked, sent or promised (e.g. counselling Tue 5 PM, brochure sent) or null", ` +
           `"nextStep": "the single most useful next step for the counsellor"}.\n` +
           `Use only what is in the history; never guess numbers, dates or names. Write in English.`,
@@ -420,6 +420,12 @@ export async function writeLeadStory(accountId: string, anchor: TimelineAnchor):
   return writeStoryFor(accountId, anchor, built);
 }
 
+/**
+ * Stored with each story. Stories written under an older course rule (when the AI left the course
+ * empty for anyone who hadn't settled on one) are written again once if their course is empty.
+ */
+const COURSE_RULE = 2;
+
 async function writeStoryFor(accountId: string, anchor: TimelineAnchor, built: { person: Person; events: TimelineEvent[] }): Promise<LeadStory | null> {
   const [biz] = await db.select({ name: businessAccounts.name }).from(businessAccounts).where(eq(businessAccounts.id, accountId)).limit(1);
   const transcript = await storyTranscript(built.person, built.events);
@@ -428,10 +434,10 @@ async function writeStoryFor(accountId: string, anchor: TimelineAnchor, built: {
   const now = new Date();
   const lastEventAt = latestAt(built.events);
   await db.insert(leadStories).values({
-    businessAccountId: accountId, leadKey: built.person.leadKey, story, lastEventAt, generatedAt: now,
+    businessAccountId: accountId, leadKey: built.person.leadKey, story: { ...story, courseRule: COURSE_RULE }, lastEventAt, generatedAt: now,
     websiteLeadId: anchor.channel === "website" ? anchor.id : null, whatsappLeadId: anchor.channel === "whatsapp" ? anchor.id : null,
   })
-    .onConflictDoUpdate({ target: [leadStories.businessAccountId, leadStories.leadKey], set: { story, lastEventAt, generatedAt: now } });
+    .onConflictDoUpdate({ target: [leadStories.businessAccountId, leadStories.leadKey], set: { story: { ...story, courseRule: COURSE_RULE }, lastEventAt, generatedAt: now } });
   return { ...story, generatedAt: now.toISOString() };
 }
 
@@ -444,9 +450,12 @@ export async function ensureLeadStory(accountId: string, anchor: TimelineAnchor)
   const built = await buildLeadTimeline(accountId, anchor);
   if (!built || !built.events.length) return { story: null, status: "nothing" };
   const row = await cachedStory(accountId, built.person.leadKey);
-  const cached = row ? ({ ...(row.story as any), generatedAt: row.generatedAt.toISOString() } as LeadStory) : null;
+  const { courseRule, ...stored } = (row?.story ?? {}) as Record<string, unknown>;
+  const cached = row ? ({ ...stored, generatedAt: row.generatedAt.toISOString() } as unknown as LeadStory) : null;
   const newest = latestAt(built.events);
-  const stale = !row || (!!newest && (!row.lastEventAt || newest.getTime() > row.lastEventAt.getTime() + 1000));
+  const stale = !row
+    || (!!newest && (!row.lastEventAt || newest.getTime() > row.lastEventAt.getTime() + 1000))
+    || (!cached?.course && courseRule !== COURSE_RULE);
   if (!stale) return { story: cached, status: "ready" };
   const story = await writeStoryFor(accountId, anchor, built);
   return story ? { story, status: "ready" } : { story: cached, status: cached ? "ready" : "no_key" };
