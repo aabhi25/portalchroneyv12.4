@@ -7,7 +7,7 @@ import {
   listRequests, prepareUploadedPhoto, requestDesign, saveContact, saveDesignStudioSettings, shareSession, similarProducts, startChange,
   startDesigns, startSession, storeStudioImage, studioProductPhotos, suggestMotifs, toPublicSession, tryOnDesign, updateRequest,
 } from "../services/designStudio";
-import { hideContactsForView, hidesContactsFromView, inBusinessUserView } from "../lib/contactViewMask";
+import { hideContactsForView, hidesContactsFromView, superAdminSeesRealContacts } from "../lib/contactViewMask";
 
 /**
  * Design Studio (shared/designStudio.ts).
@@ -232,9 +232,8 @@ router.get("/api/design-studio/requests", ...portal, async (req, res) => {
     const id = await portalAccount(req);
     const [from, to] = dateRange(req);
     const [requests, funnel] = await Promise.all([listRequests(id, from, to), designFunnel(id, from, to)]);
-    // "Hide contact details from view": same rule as the Leads page (super admins still see them).
-    const superAdmin = req.user?.role === "super_admin" && !inBusinessUserView(req);
-    const hide = !superAdmin && await hidesContactsFromView(id);
+    // "Hide contact details from view": same rule as the Leads page.
+    const hide = !superAdminSeesRealContacts(req) && await hidesContactsFromView(id);
     res.json({ requests: hide ? hideContactsForView(requests) : requests, funnel });
   } catch (error) {
     fail(res, error, "requests");
