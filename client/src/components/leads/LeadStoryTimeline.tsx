@@ -150,10 +150,11 @@ function StoryCard({ story, writing, failed, stale, onRefresh }: { story: LeadSt
       {story ? (
         <>
           <p className="text-[14px] leading-relaxed text-gray-800">{story.summary}</p>
-          {(story.course || story.budget || story.questions.length > 0 || story.booked) && (
+          {(story.course || story.budget || (story.given?.length ?? 0) > 0 || story.questions.length > 0 || story.booked) && (
             <dl className="mt-2.5 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
               {story.course && <><dt className="text-gray-400">Interested in</dt><dd className="text-gray-700">{story.course}</dd></>}
               {story.budget && <><dt className="text-gray-400">Budget</dt><dd className="text-gray-700">{story.budget}</dd></>}
+              {(story.given?.length ?? 0) > 0 && <><dt className="text-gray-400">Told us</dt><dd className="text-gray-700">{story.given!.join(" · ")}</dd></>}
               {story.questions.length > 0 && <><dt className="text-gray-400">Asked about</dt><dd className="text-gray-700">{story.questions.join(" · ")}</dd></>}
               {story.booked && <><dt className="text-gray-400">Booked / sent</dt><dd className="text-gray-700">{story.booked}</dd></>}
             </dl>

@@ -28,6 +28,7 @@ interface Row {
   email: string | null;
   course: string | null;
   courseByAi: boolean;
+  storyReady: boolean;
   score: LeadScoreView | null;
   topics: string[];
   createdAt: string | null;
@@ -286,7 +287,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
     channel: r.channel,
     createdAt: r.createdAt,
     score: (courses.get(keyOf(r))?.score || r.score)?.score ?? null,
-    courseRead: r.courseByAi || courses.has(keyOf(r)),
+    courseRead: r.storyReady || courses.has(keyOf(r)),
   })), [rows, courses]);
 
   const accountOptions = useMemo(() => [

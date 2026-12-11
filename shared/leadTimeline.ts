@@ -34,6 +34,9 @@ export interface LeadStory {
   summary: string;
   course: string | null;
   budget: string | null;
+  /** What they told us about themselves (qualification and marks, work, city, the specialisation they picked…). */
+  given?: string[];
+  /** Everything they asked about, answered or not. */
   questions: string[];
   /** Anything booked or promised ("Counselling Tue 5 PM", "Brochure sent"). */
   booked: string | null;

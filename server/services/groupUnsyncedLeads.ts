@@ -43,6 +43,8 @@ export interface UnsyncedLeadRow {
   course: string | null;
   /** The course came from the AI lead story (else from the answers / not known yet). */
   courseByAi: boolean;
+  /** The AI story is up to date with the current rule (course, what they told us, call step). */
+  storyReady: boolean;
   /** Hot / warm / cold score (leadScoringService) as stored; the page refreshes the rows it shows. */
   score: LeadScoreView | null;
   /** Chat topics, shown when no course answer was found. */
@@ -185,6 +187,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
         email: l.email || null,
         course: (l.conversationId && courses.get(l.conversationId)) || null,
         courseByAi: false,
+        storyReady: false,
         score: scoreView(l),
         topics: Array.isArray(l.topics) ? l.topics.filter(t => typeof t === "string" && !/^via\b/i.test(t)) : [],
         createdAt: iso(l.createdAt),
@@ -233,6 +236,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
           email: l.email || pickText(data, "email", "customer_email") || null,
           course: whatsappCourse(data, courseKeys),
           courseByAi: false,
+          storyReady: false,
           score: scoreView(l),
           topics: [],
           createdAt: iso(l.receivedAt),
@@ -308,16 +312,22 @@ async function onePerPerson(rows: UnsyncedLeadRow[], accountIds: string[]): Prom
   return out;
 }
 
-/** Courses the AI lead story already found (one query per 500 rows). */
+/** Courses the AI lead story already found, and whether the story is up to date (one query per 500 rows). */
 async function applyStoryCourses(rows: UnsyncedLeadRow[]): Promise<void> {
+  const { STORY_RULE } = await import("./leadTimelineService");
   for (let i = 0; i < rows.length; i += 500) {
     const part = rows.slice(i, i + 500);
-    const stories = await db.select({ accountId: leadStories.businessAccountId, key: leadStories.leadKey, course: sql<string | null>`${leadStories.story}->>'course'` })
+    const stories = await db.select({
+      accountId: leadStories.businessAccountId, key: leadStories.leadKey,
+      course: sql<string | null>`${leadStories.story}->>'course'`, rule: sql<string | null>`${leadStories.story}->>'storyRule'`,
+    })
       .from(leadStories)
       .where(inArray(leadStories.leadKey, part.map(r => `${r.channel}:${r.id}`)));
-    const byKey = new Map(stories.map(s => [`${s.accountId}|${s.key}`, s.course]));
+    const byKey = new Map(stories.map(s => [`${s.accountId}|${s.key}`, s]));
     for (const r of part) {
-      const course = byKey.get(`${r.businessAccountId}|${r.channel}:${r.id}`);
+      const found = byKey.get(`${r.businessAccountId}|${r.channel}:${r.id}`);
+      r.storyReady = Number(found?.rule ?? 0) >= STORY_RULE;
+      const course = found?.course;
       if (course?.trim()) {
         r.course = course.trim();
         r.courseByAi = true;

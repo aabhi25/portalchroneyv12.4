@@ -25,7 +25,7 @@ export interface DownloadRow {
   createdAt: string | null;
   /** The score shown on the page (refreshed or as listed). */
   score: number | null;
-  /** The course was read from the chat by AI (on this visit or before). */
+  /** The chat was read by AI under the current rule (on this visit or before). */
   courseRead: boolean;
 }
 
@@ -179,8 +179,8 @@ export function UnsyncedLeadsDownload({
               <label className="flex items-start gap-2 text-sm text-gray-700">
                 <Checkbox checked={readMissing} onCheckedChange={v => setReadMissing(v === true)} className="mt-0.5" />
                 <span>
-                  Read the course from the chat first for {toRead.length} lead{toRead.length === 1 ? "" : "s"} not read yet (AI)
-                  {unread.length > toRead.length && <span className="text-gray-500">. The other {unread.length - toRead.length} keep the course found so far.</span>}
+                  Read the chat with AI first for {toRead.length} lead{toRead.length === 1 ? "" : "s"} not read yet (course, AI summary, next step)
+                  {unread.length > toRead.length && <span className="text-gray-500">. The other {unread.length - toRead.length} keep what was found so far.</span>}
                 </span>
               </label>
             )}

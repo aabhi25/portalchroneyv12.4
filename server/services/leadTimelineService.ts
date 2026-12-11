@@ -307,8 +307,11 @@ export function sanitizeStory(raw: any): Omit<LeadStory, "generatedAt"> | null {
   const text = (v: unknown, n: number) => (typeof v === "string" && v.trim() && !/^(null|none|n\/a|unknown|-)$/i.test(v.trim()) ? v.trim().slice(0, n) : null);
   const summary = text(raw?.summary, 700);
   if (!summary) return null;
-  const questions = Array.isArray(raw?.questions) ? raw.questions.map((q: unknown) => text(q, 120)).filter((q: string | null): q is string => !!q).slice(0, 5) : [];
-  return { summary, course: text(raw?.course, 80), budget: text(raw?.budget, 80), questions, booked: text(raw?.booked, 140), nextStep: text(raw?.nextStep, 160) };
+  const list = (v: unknown, n: number) => (Array.isArray(v) ? v.map((q: unknown) => text(q, 120)).filter((q: string | null): q is string => !!q).slice(0, n) : []);
+  return {
+    summary, course: text(raw?.course, 80), budget: text(raw?.budget, 80), given: list(raw?.given, 8), questions: list(raw?.questions, 6),
+    booked: text(raw?.booked, 140), nextStep: text(raw?.nextStep, 280),
+  };
 }
 
 async function defaultStoryWriter(input: { accountId: string; businessName: string | null; transcript: string }): Promise<Omit<LeadStory, "generatedAt"> | null> {
@@ -320,7 +323,7 @@ async function defaultStoryWriter(input: { accountId: string; businessName: stri
   const response = await openai.chat.completions.create({
     model: "gpt-4o-mini",
     temperature: 0.2,
-    max_tokens: 450,
+    max_tokens: 700,
     response_format: { type: "json_object" },
     messages: [
       {
@@ -328,8 +331,11 @@ async function defaultStoryWriter(input: { accountId: string; businessName: stri
         content:
           `You brief a counsellor at ${input.businessName ? `"${input.businessName}"` : "the business"} about one lead, from everything the lead did across website chat, WhatsApp, AI phone calls and social DMs (oldest first).\n` +
           `Return JSON only: {"summary": "2-4 plain sentences: who they are, what they want, where things stand", "course": "the course / programme / product they showed interest in: one they asked about, picked, or were shown and engaged with, with the specialisation or campus if they said one (short, e.g. \"Online MBA - Finance\"); if they are weighing more than one, name them (e.g. \"Online MBA or ACCA\"); null only when no course, programme or product came up at all", ` +
-          `"budget": "their budget if they said one, else null", "questions": ["their open questions, short"], "booked": "anything booked, sent or promised (e.g. counselling Tue 5 PM, brochure sent) or null", ` +
-          `"nextStep": "the single most useful next step for the counsellor"}.\n` +
+          `"budget": "their budget if they said one, else null", ` +
+          `"given": ["each detail they told us about themselves, short, e.g. \"Graduate, 60%+\", \"3 years in sales\", \"Lives in Pune\", \"Picked Finance\", \"Call after 6 PM\"; [] if none"], ` +
+          `"questions": ["each thing they asked about, answered or not, short, e.g. \"Fees and EMI\", \"Is the degree UGC approved?\""], ` +
+          `"booked": "anything booked, sent or promised (e.g. counselling Tue 5 PM, brochure sent) or null", ` +
+          `"nextStep": "what the counsellor should do when they call this person: 1-2 short instructions that build on what they gave and asked, e.g. \"Confirm their graduation marks, then explain the Online MBA - Finance fee and EMI options they asked about.\""}.\n` +
           `Use only what is in the history; never guess numbers, dates or names. Write in English.`,
       },
       { role: "user", content: input.transcript },
@@ -421,10 +427,11 @@ export async function writeLeadStory(accountId: string, anchor: TimelineAnchor):
 }
 
 /**
- * Stored with each story. Stories written under an older course rule (when the AI left the course
- * empty for anyone who hadn't settled on one) are written again once if their course is empty.
+ * Stored with each story. Stories written under an older rule are written again once when they are
+ * needed: rule 2 named a course even when the person is undecided; rule 3 added what they told us
+ * ("given") and a next step written for the call.
  */
-const COURSE_RULE = 2;
+export const STORY_RULE = 3;
 
 async function writeStoryFor(accountId: string, anchor: TimelineAnchor, built: { person: Person; events: TimelineEvent[] }): Promise<LeadStory | null> {
   const [biz] = await db.select({ name: businessAccounts.name }).from(businessAccounts).where(eq(businessAccounts.id, accountId)).limit(1);
@@ -434,10 +441,10 @@ async function writeStoryFor(accountId: string, anchor: TimelineAnchor, built: {
   const now = new Date();
   const lastEventAt = latestAt(built.events);
   await db.insert(leadStories).values({
-    businessAccountId: accountId, leadKey: built.person.leadKey, story: { ...story, courseRule: COURSE_RULE }, lastEventAt, generatedAt: now,
+    businessAccountId: accountId, leadKey: built.person.leadKey, story: { ...story, storyRule: STORY_RULE }, lastEventAt, generatedAt: now,
     websiteLeadId: anchor.channel === "website" ? anchor.id : null, whatsappLeadId: anchor.channel === "whatsapp" ? anchor.id : null,
   })
-    .onConflictDoUpdate({ target: [leadStories.businessAccountId, leadStories.leadKey], set: { story: { ...story, courseRule: COURSE_RULE }, lastEventAt, generatedAt: now } });
+    .onConflictDoUpdate({ target: [leadStories.businessAccountId, leadStories.leadKey], set: { story: { ...story, storyRule: STORY_RULE }, lastEventAt, generatedAt: now } });
   return { ...story, generatedAt: now.toISOString() };
 }
 
@@ -450,12 +457,12 @@ export async function ensureLeadStory(accountId: string, anchor: TimelineAnchor)
   const built = await buildLeadTimeline(accountId, anchor);
   if (!built || !built.events.length) return { story: null, status: "nothing" };
   const row = await cachedStory(accountId, built.person.leadKey);
-  const { courseRule, ...stored } = (row?.story ?? {}) as Record<string, unknown>;
+  const { courseRule, storyRule, ...stored } = (row?.story ?? {}) as Record<string, unknown>;
   const cached = row ? ({ ...stored, generatedAt: row.generatedAt.toISOString() } as unknown as LeadStory) : null;
   const newest = latestAt(built.events);
   const stale = !row
     || (!!newest && (!row.lastEventAt || newest.getTime() > row.lastEventAt.getTime() + 1000))
-    || (!cached?.course && courseRule !== COURSE_RULE);
+    || Number(storyRule ?? 0) < STORY_RULE;
   if (!stale) return { story: cached, status: "ready" };
   const story = await writeStoryFor(accountId, anchor, built);
   return story ? { story, status: "ready" } : { story: cached, status: cached ? "ready" : "no_key" };

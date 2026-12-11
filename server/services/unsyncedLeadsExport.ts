@@ -14,7 +14,19 @@ import {
 } from "@shared/unsyncedLeadsExport";
 import { listGroupUnsyncedLeads, type UnsyncedLeadRow } from "./groupUnsyncedLeads";
 
-interface StoryBits { summary: string | null; nextStep: string | null }
+interface StoryBits { summary: string | null; nextStep: string | null; given: string[]; asked: string[] }
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
+
+/** The call brief: what they told us, what they asked, then what to do on the call. */
+function callBrief(story: StoryBits | undefined): string {
+  if (!story) return "";
+  return [
+    story.given.length ? `Gave: ${story.given.join("; ")}` : null,
+    story.asked.length ? `Asked: ${story.asked.join("; ")}` : null,
+    story.nextStep ? `On the call: ${story.nextStep}` : null,
+  ].filter(Boolean).join("\n");
+}
 
 const TEMPERATURE: Record<string, string> = { hot: "Hot", warm: "Warm", cold: "Cold" };
 
@@ -34,7 +46,7 @@ function cell(col: ExportColumn, r: UnsyncedLeadRow, story: StoryBits | undefine
     case "temperature": return r.score ? TEMPERATURE[r.score.temperature] || "" : "";
     case "why": return r.score ? [...r.score.reasons.up.map(x => `+ ${x}`), ...r.score.reasons.down.map(x => `- ${x}`)].join("\n") : "";
     case "summary": return story?.summary || "";
-    case "nextStep": return story?.nextStep || "";
+    case "nextStep": return callBrief(story);
     case "account": return r.accountName;
     case "channel": return r.channel === "whatsapp" ? "WhatsApp" : "Website";
     case "date": return when(r.createdAt);
@@ -72,7 +84,7 @@ function csvFile(columns: ExportColumn[], rows: UnsyncedLeadRow[], stories: Map<
 /** Wider columns for long text, narrow ones for numbers and badges (relative weights). */
 const WEIGHT: Record<ExportColumn, number> = {
   name: 1.3, mobile: 1.1, whatsapp: 1.1, email: 1.6, course: 1.5, score: 0.7, temperature: 0.85, why: 2, summary: 3,
-  nextStep: 2, account: 1.2, channel: 0.8, date: 1.1, status: 1.1, error: 1.6, topics: 1.4,
+  nextStep: 2.6, account: 1.2, channel: 0.8, date: 1.1, status: 1.1, error: 1.6, topics: 1.4,
 };
 
 function pdfFile(columns: ExportColumn[], rows: UnsyncedLeadRow[], stories: Map<string, StoryBits>): Buffer {
@@ -147,11 +159,12 @@ export async function buildUnsyncedLeadsFile(groupId: string, req: UnsyncedExpor
       const found = await db.select({
         accountId: leadStories.businessAccountId, key: leadStories.leadKey,
         summary: sql<string | null>`${leadStories.story}->>'summary'`, nextStep: sql<string | null>`${leadStories.story}->>'nextStep'`,
+        given: sql<unknown>`${leadStories.story}->'given'`, asked: sql<unknown>`${leadStories.story}->'questions'`,
       }).from(leadStories).where(and(
         inArray(leadStories.leadKey, part.map(r => `${r.channel}:${r.id}`)),
         inArray(leadStories.businessAccountId, Array.from(new Set(part.map(r => r.businessAccountId)))),
       ));
-      for (const f of found) stories.set(f.key, { summary: f.summary, nextStep: f.nextStep });
+      for (const f of found) stories.set(f.key, { summary: f.summary, nextStep: f.nextStep, given: strings(f.given), asked: strings(f.asked) });
     }
   }
 
