@@ -40,7 +40,7 @@ async function main() {
     const [acct] = await db.insert(schema.businessAccounts).values({ name: "Web Journey Test", website: "https://example.com" } as any).returning();
     const [journey] = await db.insert(schema.conversationJourneys).values({
       businessAccountId: acct.id, name: "Fee form", journeyType: "form", status: "active", triggerMode: "auto",
-      triggerKeywords: JSON.stringify(["fee", "hi", "check eligibility"]),
+      triggerKeywords: JSON.stringify(["fee", "hi", "yes", "check eligibility"]),
     } as any).returning();
     const newChat = async () => (await db.insert(schema.conversations).values({ businessAccountId: acct.id, title: "t" } as any).returning())[0];
 
@@ -58,6 +58,36 @@ async function main() {
     expect(await journeyService.pickJourneyToStart(c.id, acct.id, "and what is the fee for this course?") === null, "website: mid-chat question with a trigger word doesn't start the form");
     expect((await journeyService.pickJourneyToStart(c.id, acct.id, "and what is the fee for this course?", { afterAnswer: true }))?.journeyId === journey.id, "website: …but it starts after the AI has answered it");
     expect((await journeyService.pickJourneyToStart(c.id, acct.id, "check eligibility"))?.journeyId === journey.id, "website: a short command mid-chat still starts the form");
+
+    // "Yes" answering the AI's own question carries on the chat; "Reply YES" bubbles still start the form.
+    c = await newChat();
+    const t0 = Date.now() - 60_000;
+    await db.insert(schema.messages).values([
+      { conversationId: c.id, role: "user", content: "Hospital & healthcare mgmt", createdAt: new Date(t0) },
+      { conversationId: c.id, role: "assistant", content: "It builds leadership skills for the healthcare sector. Are you exploring it for career growth?", createdAt: new Date(t0 + 1000) },
+    ] as any);
+    expect(await journeyService.pickJourneyToStart(c.id, acct.id, "Yes") === null, 'website: "Yes" to the AI\'s question doesn\'t start the form');
+    await db.insert(schema.messages).values({ conversationId: c.id, role: "assistant", content: 'Fees, EMI, syllabus and more.\n\nReply "YES" and our admission team will assist you further.', createdAt: new Date(t0 + 2000) } as any);
+    expect((await journeyService.pickJourneyToStart(c.id, acct.id, "YES"))?.journeyId === journey.id, 'website: "YES" under a \'Reply "YES"\' bubble starts the form');
+    c = await newChat();
+    await db.insert(schema.messages).values({ conversationId: c.id, role: "assistant", content: "Which specialisation would you like to explore?" } as any);
+    expect((await journeyService.pickJourneyToStart(c.id, acct.id, "yes"))?.journeyId === journey.id, 'website: "yes" before the AI has replied (only opening nudges) still starts the form');
+  }
+
+  // ── Website: a number typed under a numbered list ─────────────────────────
+  {
+    const { numberedListPick, answersBotQuestion } = await import("../journeyTrigger");
+    const specs = "Explore the Online MBA specialisations:\n\n1. Marketing\n2. Finance\n3. HR Management\n\nWhich specialisation would you like to explore?";
+    const info = "Here's everything you may want to know:\n\n1. Fees Details\n2. No Cost EMI\n3. Admission Documents";
+    expect(numberedListPick("1", [specs, info]) === "Fees Details", 'website: "1" picks from the list shown last', numberedListPick("1", [specs, info]));
+    expect(numberedListPick("2.", [specs]) === "Finance", 'website: "2." picks Finance');
+    expect(numberedListPick("9", [specs, info]) === null, "website: a number not in the list picks nothing");
+    expect(numberedListPick("9876543210", [info]) === null, "website: a mobile number is never a list pick");
+    expect(numberedListPick("1", ["Step 1. Fill the form to apply."]) === null, "website: a single numbered sentence isn't a menu");
+    expect(numberedListPick("2", [info, "Sure, the fee is ₹3,70,000."]) === "No Cost EMI", "website: the newest bubble with a list counts");
+    expect(answersBotQuestion("ok", "Would you like the EMI options?"), "answersBotQuestion: ok to a question");
+    expect(!answersBotQuestion("fees", "Would you like the EMI options?"), "answersBotQuestion: a topic word isn't an answer");
+    expect(!answersBotQuestion("yes", "Here are the fees. Thanks for asking."), "answersBotQuestion: no question asked");
   }
 
   // ── WhatsApp journey set-up ───────────────────────────────────────────────

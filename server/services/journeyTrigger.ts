@@ -79,3 +79,48 @@ export function isShortCommand(message: string): boolean {
   const w = words(message);
   return w.length > 0 && w.length <= 4 && !message.includes('?') && !QUESTION_WORDS.test(w[0]);
 }
+
+/**
+ * "1" typed under a numbered list the bot just showed ("1. Fees Details / 2. No-Cost EMI …"):
+ * the text of that item, so the AI answers "Fees Details" rather than reading "1" as a (bad)
+ * mobile number. Looks at the bot's latest bubbles, newest first, and uses the newest one that
+ * has a numbered list (opening nudges often show two lists; the last one shown is the one under
+ * the visitor's eyes). Null when the message isn't a bare number or no list has that number.
+ */
+export function numberedListPick(message: string, recentBotTexts: Array<string | null | undefined>): string | null {
+  const m = message.trim().match(/^(\d{1,2})[.)]?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  for (let i = recentBotTexts.length - 1; i >= 0; i--) {
+    const items = numberedItems(recentBotTexts[i] || '');
+    if (items.size === 0) continue;
+    return items.get(n) ?? null;
+  }
+  return null;
+}
+
+function numberedItems(text: string): Map<number, string> {
+  const items = new Map<number, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d{1,2})[.)]\s+(.+?)\s*$/);
+    if (!m) continue;
+    const label = m[2].replace(/\*\*/g, '').replace(/[\s.:;,–-]+$/, '').trim();
+    if (label && !items.has(Number(m[1]))) items.set(Number(m[1]), label);
+  }
+  // A single "1." line is a sentence, not a menu.
+  return items.size >= 2 ? items : new Map();
+}
+
+/**
+ * A "yes" / "ok" / "no" that answers the question the AI just asked ("Are you exploring it for
+ * career growth?" → "Yes") — not a request to start a form. A bubble that itself says
+ * 'Reply "YES" and our team will assist you' still lets "yes" start the form.
+ */
+export function answersBotQuestion(message: string, lastBotText?: string | null): boolean {
+  if (!lastBotText) return false;
+  const n = normalise(message);
+  if (!n || !GENERIC_TRIGGER_WORDS.has(n)) return false;
+  if (/\breply\s+(with\s+)?["'“‘]?\s*(yes|ok|hi)\b/i.test(lastBotText)) return false;
+  // The question has to be at the end of the bubble (its last ~two sentences).
+  return lastBotText.trim().slice(-220).includes('?');
+}

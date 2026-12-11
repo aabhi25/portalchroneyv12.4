@@ -66,6 +66,12 @@ interface ContextBundle {
   appointmentBookingEnabled: boolean;
 }
 
+/** Answer first, then a form (pendingJourneyStart): the lead rules for the answer. */
+const FORM_FOLLOWS_LEAD_BLOCK = `=== LEAD COLLECTION (THIS TURN) — the only rules for asking contact details ===
+NOW: a short form opens right after this reply and collects the visitor's details. Do NOT ask for their name, mobile number, WhatsApp or email in this reply.`;
+/** …and the reply itself: just the answer, the form asks the next question. */
+const FORM_FOLLOWS_NOTE = `FORM FOLLOWS THIS REPLY: a short form with its own questions opens right after your reply. Answer the visitor's message fully and stop: do not end with a question or an offer ("Would you like…?", "Shall I…?"), do not ask for contact details, and do not mention the form.`;
+
 // Messages where the current time (not just the date) can matter to the answer.
 const TIME_SENSITIVE_MESSAGE = /\b(now|today|tonight|tomorrow|open|opening|close|closing|closed|hours?|timings?|time|currently|slots?|appointments?|book|booking|schedule|when|minutes?|asap|soon)\b/i;
 
@@ -3801,6 +3807,28 @@ Response:`;
         ? history[history.length - 1].content
         : undefined;
 
+      // "1" typed under a numbered list the bot just showed ("1. Fees Details / 2. No-Cost EMI …")
+      // means that item: the AI, the knowledge search and the journey triggers get "Fees Details";
+      // the transcript keeps what was typed. (A bare "1" was read as a bad mobile number.)
+      const typedUserMessage = userMessage;
+      if (context.channel === 'widget' && /^\s*\d{1,2}[.)]?\s*$/.test(userMessage)) {
+        try {
+          const botTail: string[] = [];
+          for (let i = history.length - 1; i >= 0 && history[i].role === 'assistant'; i--) botTail.unshift(history[i].content);
+          if (botTail.length) {
+            const { numberedListPick } = await import('./services/journeyTrigger');
+            const item = numberedListPick(userMessage, botTail);
+            const running = item ? await journeyService.getJourneyState(conversationId) : null;
+            if (item && (!running || running.completed)) {
+              console.log(`[Chat Stream] "${userMessage.trim()}" picks "${item}" from the list just shown`);
+              userMessage = item;
+            }
+          }
+        } catch (err) {
+          console.warn('[Chat Stream] Numbered-list pick failed (message used as typed):', err);
+        }
+      }
+
       // SPEED: the knowledge search (query embedding + FAQ / document / URL lookups — the
       // slowest step before the model call) only needs the visitor's message and the history
       // BEFORE it, so it starts now and runs while the lead / journey / persistence steps below
@@ -3877,11 +3905,11 @@ Response:`;
       // Store user message in memory and database. A photo question is kept in the chat with the
       // text read from it, so a later "Q57" / "solve it" has something to refer to; the saved
       // message keeps the file line and the student's note (the read text goes in its metadata).
-      const memoryUserContent = photoTurn ? photoHistoryEntry(photoTurn, context.imageText) : userMessage;
+      const memoryUserContent = photoTurn ? photoHistoryEntry(photoTurn, context.imageText) : typedUserMessage;
       conversationMemory.storeMessage(context.userId, 'user', memoryUserContent);
       await Promise.all([
         hasActiveJourneys ? loadJourneyGuidelines() : Promise.resolve(),
-        this.storeMessageInDB(conversationId, 'user', photoTurn ? storedPhotoContent(photoTurn) : userMessage, photoTurn ? photoMessageMetadata(context.imageText) : undefined, context.imageUrl),
+        this.storeMessageInDB(conversationId, 'user', photoTurn ? storedPhotoContent(photoTurn) : typedUserMessage, photoTurn ? photoMessageMetadata(context.imageText) : undefined, context.imageUrl),
       ]);
 
       if (userMessage.startsWith('[JOB_APPLY]')) {
@@ -4306,6 +4334,19 @@ Example: "Great! Is there anything else I can help you with?"
 
       let leadTurn: LeadTurn | null = prepared.turn;
       const leadForTurn = prepared.lead;
+      // Answer first, then the form: the form's own questions come right after this reply (and
+      // collect the contact details), so this reply only answers. Asking for the mobile number
+      // or ending on a question of its own put two questions back to back (Jaro chats, Dec 2026).
+      if (context.pendingJourneyStart && !leadTurn?.phoneOverride) {
+        if (leadTurn) {
+          leadTurn = {
+            ...leadTurn,
+            plan: { ...leadTurn.plan, next: null, intentOption: null, callbackConfirm: false },
+            block: FORM_FOLLOWS_LEAD_BLOCK,
+          };
+        }
+        systemContext += `\n\n${FORM_FOLLOWS_NOTE}`;
+      }
       const phoneValidationFailed = !!leadTurn?.phoneOverride;
       const phoneValidationContext = leadTurn?.phoneOverride || '';
       let otpTurnBlock = '';

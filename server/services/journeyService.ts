@@ -756,7 +756,7 @@ class JourneyService {
     }
 
     if (!userMessage) return null;
-    const { triggerMatches, isShortCommand } = await import('./journeyTrigger');
+    const { triggerMatches, isShortCommand, isGenericTriggerWord, answersBotQuestion } = await import('./journeyTrigger');
     let midChat: boolean | null = null;
     for (const journey of activeJourneys) {
       if (!journey.triggerKeywords) continue;
@@ -793,9 +793,29 @@ class JourneyService {
           return null;
         }
       }
+      // "Yes" answering the AI's own question ("Are you exploring it for career growth?") keeps the
+      // conversation going; it isn't a request for the form (Jaro chats, Dec 2026).
+      if (!opts?.afterAnswer && isGenericTriggerWord(matched)) {
+        midChat ??= await this.aiHasRepliedInChat(conversationId);
+        if (midChat && answersBotQuestion(userMessage, await this.lastAssistantText(conversationId))) {
+          console.log(`[Journey] "${userMessage.trim().slice(0, 20)}" answers the AI's question — the AI carries on instead of starting "${journey.name}"`);
+          return null;
+        }
+      }
       return { journeyId: journey.id, via: 'keyword', journeyType: journey.journeyType };
     }
     return null;
+  }
+
+  /** The latest bot message in this chat (AI reply or nudge). */
+  private async lastAssistantText(conversationId: string): Promise<string | null> {
+    const [row] = await db
+      .select({ content: messages.content })
+      .from(messages)
+      .where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'assistant')))
+      .orderBy(desc(messages.createdAt))
+      .limit(1);
+    return row?.content ?? null;
   }
 
   /** The AI has already answered something the visitor typed in this chat (nudges shown before the first message don't count). */
