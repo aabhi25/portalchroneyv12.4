@@ -11,7 +11,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import {
-  aiCalls, businessAccounts, conversations, facebookLeads, instagramLeads, leadConversations, leadStories, leads, messages,
+  aiCalls, businessAccounts, conversations, facebookLeads, instagramLeads, journeyResponses, journeySteps, leadConversations, leadStories, leads, messages,
   users, whatsappHandoffs, whatsappLeads,
 } from "@shared/schema";
 import { CALL_OUTCOME_LABEL, CALL_STATUS_LABEL, LIVE_CALL_STATUSES, type CallOutcome, type CallStatus } from "@shared/aiCalling";
@@ -327,7 +327,7 @@ async function defaultStoryWriter(input: { accountId: string; businessName: stri
         role: "system",
         content:
           `You brief a counsellor at ${input.businessName ? `"${input.businessName}"` : "the business"} about one lead, from everything the lead did across website chat, WhatsApp, AI phone calls and social DMs (oldest first).\n` +
-          `Return JSON only: {"summary": "2-4 plain sentences: who they are, what they want, where things stand", "course": "the course / product they're interested in or null", ` +
+          `Return JSON only: {"summary": "2-4 plain sentences: who they are, what they want, where things stand", "course": "the course / programme / product they're interested in, with the specialisation or campus if they said one (short, e.g. \"Online MBA - Finance\"), or null", ` +
           `"budget": "their budget if they said one, else null", "questions": ["their open questions, short"], "booked": "anything booked, sent or promised (e.g. counselling Tue 5 PM, brochure sent) or null", ` +
           `"nextStep": "the single most useful next step for the counsellor"}.\n` +
           `Use only what is in the history; never guess numbers, dates or names. Write in English.`,
@@ -340,19 +340,49 @@ async function defaultStoryWriter(input: { accountId: string; businessName: stri
   try { return sanitizeStory(JSON.parse(content)); } catch { return null; }
 }
 
+/** Details a person typed or picked (journey answers, WhatsApp lead details), contact details left out. */
+const CONTACT_KEY = /phone|mobile|email|whatsapp|^_/i;
+async function detailLines(p: Person, convIds: string[]): Promise<string[]> {
+  const out: string[] = [];
+  if (convIds.length) {
+    const answers = await db.select({ q: journeySteps.questionText, a: journeyResponses.response }).from(journeyResponses)
+      .innerJoin(journeySteps, eq(journeyResponses.stepId, journeySteps.id))
+      .where(inArray(journeyResponses.conversationId, convIds)).orderBy(asc(journeyResponses.createdAt)).limit(40);
+    for (const r of answers) if (r.a?.trim()) out.push(`Q: ${clip(r.q, 140)} A: ${clip(r.a, 140)}`);
+  }
+  if (p.phoneKey) {
+    const rows = await db.select({ data: whatsappLeads.extractedData }).from(whatsappLeads)
+      .where(and(eq(whatsappLeads.businessAccountId, p.accountId), sql`${key10(sql`${whatsappLeads.senderPhone}`)} = ${p.phoneKey}`, isNotNull(whatsappLeads.extractedData)))
+      .orderBy(asc(whatsappLeads.receivedAt)).limit(50);
+    const seen = new Map<string, string>();
+    for (const r of rows) {
+      if (!r.data || typeof r.data !== "object") continue;
+      for (const [k, v] of Object.entries(r.data as Record<string, unknown>)) {
+        if (CONTACT_KEY.test(k) || v === null || v === undefined || typeof v === "object" || !String(v).trim()) continue;
+        seen.set(k, clip(String(v), 140));
+      }
+    }
+    seen.forEach((v, k) => out.push(`${k.replace(/_/g, " ")}: ${v}`));
+  }
+  return out;
+}
+
 /** Plain-text history for the story writer (and the phone call's "before this call" brief). */
 async function storyTranscript(p: Person, events: TimelineEvent[]): Promise<string> {
   const lines = events.map((e) => `[${e.at.slice(0, 16).replace("T", " ")}] ${e.channel.toUpperCase()} — ${e.title}${e.detail ? `: ${e.detail}` : ""}`);
+  const convIds = Array.from(new Set(events.filter((e) => e.link?.type === "conversation").map((e) => e.link!.id)));
+  const details = await detailLines(p, convIds);
+  if (details.length) lines.push("", "DETAILS THEY GAVE:", ...details);
   // The words themselves from the latest website chat and WhatsApp chat.
   const convId = [...events].reverse().find((e) => e.link?.type === "conversation")?.link?.id;
   if (convId) {
-    const msgs = await db.select({ role: messages.role, content: messages.content }).from(messages).where(eq(messages.conversationId, convId)).orderBy(desc(messages.createdAt)).limit(20);
+    const msgs = await db.select({ role: messages.role, content: messages.content }).from(messages).where(eq(messages.conversationId, convId)).orderBy(desc(messages.createdAt)).limit(40);
     if (msgs.length) lines.push("", "LATEST WEBSITE CHAT:", ...msgs.reverse().filter((m) => m.role === "user" || m.role === "assistant").map((m) => `${m.role === "user" ? "Lead" : "AI"}: ${clip(m.content, 300)}`));
   }
   if (p.phoneKey) {
     const wa = await db.select({ raw: whatsappLeads.rawMessage, direction: whatsappLeads.direction }).from(whatsappLeads)
       .where(and(eq(whatsappLeads.businessAccountId, p.accountId), sql`${key10(sql`${whatsappLeads.senderPhone}`)} = ${p.phoneKey}`))
-      .orderBy(desc(whatsappLeads.receivedAt)).limit(20);
+      .orderBy(desc(whatsappLeads.receivedAt)).limit(40);
     if (wa.length) lines.push("", "LATEST WHATSAPP:", ...wa.reverse().map((m) => `${m.direction === "incoming" ? "Lead" : "Business"}: ${clip(readableChatText(m.raw, new Map()), 300)}`));
   }
   return lines.join("\n").slice(-12_000);
@@ -387,6 +417,10 @@ export async function getLeadTimeline(accountId: string, anchor: TimelineAnchor)
 export async function writeLeadStory(accountId: string, anchor: TimelineAnchor): Promise<LeadStory | null> {
   const built = await buildLeadTimeline(accountId, anchor);
   if (!built || !built.events.length) return null;
+  return writeStoryFor(accountId, anchor, built);
+}
+
+async function writeStoryFor(accountId: string, anchor: TimelineAnchor, built: { person: Person; events: TimelineEvent[] }): Promise<LeadStory | null> {
   const [biz] = await db.select({ name: businessAccounts.name }).from(businessAccounts).where(eq(businessAccounts.id, accountId)).limit(1);
   const transcript = await storyTranscript(built.person, built.events);
   const story = await (storyOverride ?? defaultStoryWriter)({ accountId, businessName: biz?.name ?? null, transcript });
@@ -399,6 +433,23 @@ export async function writeLeadStory(accountId: string, anchor: TimelineAnchor):
   })
     .onConflictDoUpdate({ target: [leadStories.businessAccountId, leadStories.leadKey], set: { story, lastEventAt, generatedAt: now } });
   return { ...story, generatedAt: now.toISOString() };
+}
+
+/**
+ * The story, written only when there is none yet or something happened since (super admin
+ * "Unsynced leads" fills the course this way). "no_key" = it couldn't be written (no AI key or the
+ * model failed); a story written earlier is still returned with it.
+ */
+export async function ensureLeadStory(accountId: string, anchor: TimelineAnchor): Promise<{ story: LeadStory | null; status: "ready" | "no_key" | "nothing" }> {
+  const built = await buildLeadTimeline(accountId, anchor);
+  if (!built || !built.events.length) return { story: null, status: "nothing" };
+  const row = await cachedStory(accountId, built.person.leadKey);
+  const cached = row ? ({ ...(row.story as any), generatedAt: row.generatedAt.toISOString() } as LeadStory) : null;
+  const newest = latestAt(built.events);
+  const stale = !row || (!!newest && (!row.lastEventAt || newest.getTime() > row.lastEventAt.getTime() + 1000));
+  if (!stale) return { story: cached, status: "ready" };
+  const story = await writeStoryFor(accountId, anchor, built);
+  return story ? { story, status: "ready" } : { story: cached, status: cached ? "ready" : "no_key" };
 }
 
 /**

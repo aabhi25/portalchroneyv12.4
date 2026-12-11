@@ -8,15 +8,18 @@
  * waiting for a journey step, mobile looks wrong, not qualified), plus every lead of an account
  * that has no LeadSquared connection at all.
  *
- * Course: the person's answer to a journey question about the course / programme / specialisation
- * (website), or the WhatsApp lead details with such a key or label. When there is none, the chat's
- * topics are given instead (website).
+ * Course: read by AI from the person's whole history (website chat, WhatsApp, calls, the answers
+ * they gave) — the "course" of the lead story (leadTimelineService, cached in lead_stories). The
+ * list gives the cached one; the page asks for the rows it shows (ensureCourses), which writes the
+ * story only when there is none yet or the chat moved on. Until then: the answer to a journey
+ * question about the course (website) or a WhatsApp lead detail like that, else the chat's topics.
  */
 import { and, asc, desc, eq, gte, inArray, lt, or, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
-import { journeyResponses, journeySteps, leads, whatsappLeadFields, whatsappLeads } from "@shared/schema";
+import { accountGroupMembers, journeyResponses, journeySteps, leadConversations, leadStories, leads, messages, whatsappLeadFields, whatsappLeads } from "@shared/schema";
 import { leadHasContact } from "../lib/leadContact";
+import { key10 } from "./unifiedLeadsService";
 
 export type UnsyncedReason = "not_sent" | "failed" | "sending" | "waiting_journey" | "invalid_phone" | "not_qualified" | "no_crm";
 
@@ -31,6 +34,8 @@ export interface UnsyncedLeadRow {
   whatsapp: string | null;
   email: string | null;
   course: string | null;
+  /** The course came from the AI lead story (else from the answers / not known yet). */
+  courseByAi: boolean;
   /** Chat topics, shown when no course answer was found. */
   topics: string[];
   createdAt: string | null;
@@ -156,6 +161,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
         whatsapp: null,
         email: l.email || null,
         course: (l.conversationId && courses.get(l.conversationId)) || null,
+        courseByAi: false,
         topics: Array.isArray(l.topics) ? l.topics.filter(t => typeof t === "string" && !/^via\b/i.test(t)) : [],
         createdAt: iso(l.createdAt),
         reason: websiteCrm ? reasonFor(l.status) : "no_crm",
@@ -201,6 +207,7 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
           whatsapp: l.senderPhone && !sameNumber ? l.senderPhone : null,
           email: l.email || pickText(data, "email", "customer_email") || null,
           course: whatsappCourse(data, courseKeys),
+          courseByAi: false,
           topics: [],
           createdAt: iso(l.receivedAt),
           reason: whatsappCrm ? reasonFor(l.status) : "no_crm",
@@ -214,5 +221,133 @@ export async function listGroupUnsyncedLeads(groupId: string, from: Date | null,
   }
 
   rows.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-  return { rows: rows.slice(0, MAX_ROWS), total: rows.length, truncated: rows.length > MAX_ROWS, accounts };
+  const shown = rows.slice(0, MAX_ROWS);
+  await applyStoryCourses(shown);
+  return { rows: shown, total: rows.length, truncated: rows.length > MAX_ROWS, accounts };
+}
+
+/** Courses the AI lead story already found (one query per 500 rows). */
+async function applyStoryCourses(rows: UnsyncedLeadRow[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += 500) {
+    const part = rows.slice(i, i + 500);
+    const stories = await db.select({ accountId: leadStories.businessAccountId, key: leadStories.leadKey, course: sql<string | null>`${leadStories.story}->>'course'` })
+      .from(leadStories)
+      .where(inArray(leadStories.leadKey, part.map(r => `${r.channel}:${r.id}`)));
+    const byKey = new Map(stories.map(s => [`${s.accountId}|${s.key}`, s.course]));
+    for (const r of part) {
+      const course = byKey.get(`${r.businessAccountId}|${r.channel}:${r.id}`);
+      if (course?.trim()) {
+        r.course = course.trim();
+        r.courseByAi = true;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One lead: belongs to the group? Its course by AI, and its chat for the pop-up.
+// ---------------------------------------------------------------------------
+
+export type LeadRef = { channel: "website" | "whatsapp"; id: string };
+
+/** The lead's account, when the lead belongs to one of the group's accounts. */
+export async function groupLeadAccount(groupId: string, ref: LeadRef): Promise<string | null> {
+  const [row] = ref.channel === "website"
+    ? await db.select({ accountId: leads.businessAccountId }).from(leads).where(eq(leads.id, ref.id)).limit(1)
+    : await db.select({ accountId: whatsappLeads.businessAccountId }).from(whatsappLeads).where(eq(whatsappLeads.id, ref.id)).limit(1);
+  if (!row) return null;
+  const [member] = await db.select({ id: accountGroupMembers.id }).from(accountGroupMembers)
+    .where(and(eq(accountGroupMembers.groupId, groupId), eq(accountGroupMembers.businessAccountId, row.accountId))).limit(1);
+  return member ? row.accountId : null;
+}
+
+export interface CourseResult extends LeadRef { course: string | null; status: "ready" | "no_key" | "nothing" | "not_found" }
+
+/** Writes the AI lead story where it is missing or out of date (a few at a time) and returns the courses. */
+export async function ensureCourses(groupId: string, refs: LeadRef[]): Promise<CourseResult[]> {
+  const { ensureLeadStory } = await import("./leadTimelineService");
+  const out: CourseResult[] = [];
+  const queue = [...refs];
+  const worker = async () => {
+    for (let ref = queue.shift(); ref; ref = queue.shift()) {
+      try {
+        const accountId = await groupLeadAccount(groupId, ref);
+        if (!accountId) { out.push({ ...ref, course: null, status: "not_found" }); continue; }
+        const { story, status } = await ensureLeadStory(accountId, ref);
+        out.push({ ...ref, course: story?.course?.trim() || null, status });
+      } catch (err: any) {
+        console.warn("[Unsynced leads] course failed:", err?.message);
+        out.push({ ...ref, course: null, status: "no_key" });
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return out;
+}
+
+export interface ChatMessage { from: "lead" | "business"; text: string; at: string | null }
+export interface LeadChat {
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  channel: "website" | "whatsapp";
+  story: { summary: string | null; course: string | null; nextStep: string | null } | null;
+  messages: ChatMessage[];
+  /** Older messages were left out (MAX_CHAT newest are shown). */
+  more: boolean;
+}
+
+const MAX_CHAT = 400;
+
+/** The whole chat of a lead (website: its chats; WhatsApp: everything with that number), oldest first. */
+export async function leadChat(accountId: string, ref: LeadRef): Promise<LeadChat | null> {
+  const { readableChatText } = await import("./whatsappInteractiveText");
+  let base: Omit<LeadChat, "story" | "messages" | "more">;
+  let list: ChatMessage[] = [];
+  let more = false;
+  if (ref.channel === "website") {
+    const [lead] = await db.select().from(leads).where(and(eq(leads.businessAccountId, accountId), eq(leads.id, ref.id))).limit(1);
+    if (!lead) return null;
+    base = { name: lead.name, phone: lead.phone, email: lead.email, channel: "website" };
+    const linked = await db.select({ id: leadConversations.conversationId }).from(leadConversations)
+      .where(and(eq(leadConversations.businessAccountId, accountId), eq(leadConversations.leadId, lead.id)));
+    const convIds = unique([lead.conversationId || "", ...linked.map(l => l.id)]);
+    if (convIds.length) {
+      const rows = await db.select({ role: messages.role, content: messages.content, at: messages.createdAt }).from(messages)
+        .where(inArray(messages.conversationId, convIds)).orderBy(desc(messages.createdAt)).limit(MAX_CHAT + 1);
+      more = rows.length > MAX_CHAT;
+      list = rows.slice(0, MAX_CHAT).reverse()
+        .filter(m => (m.role === "user" || m.role === "assistant") && m.content?.trim())
+        .map(m => ({ from: m.role === "user" ? "lead" : "business", text: m.content, at: iso(m.at) }));
+    }
+  } else {
+    const [lead] = await db.select().from(whatsappLeads).where(and(eq(whatsappLeads.businessAccountId, accountId), eq(whatsappLeads.id, ref.id))).limit(1);
+    if (!lead) return null;
+    const data = (lead.extractedData && typeof lead.extractedData === "object" ? lead.extractedData : {}) as Record<string, unknown>;
+    base = {
+      name: lead.customerName || pickText(data, "name", "customer_name", "full_name") || lead.senderName,
+      phone: lead.customerPhone || lead.senderPhone,
+      email: lead.customerEmail || pickText(data, "email", "customer_email") || null,
+      channel: "whatsapp",
+    };
+    const key = digits(lead.senderPhone).slice(-10);
+    if (key.length >= 8) {
+      const rows = await db.select({ raw: whatsappLeads.rawMessage, direction: whatsappLeads.direction, at: whatsappLeads.receivedAt }).from(whatsappLeads)
+        .where(and(eq(whatsappLeads.businessAccountId, accountId), sql`${key10(sql`${whatsappLeads.senderPhone}`)} = ${key}`))
+        .orderBy(desc(whatsappLeads.receivedAt)).limit(MAX_CHAT + 1);
+      more = rows.length > MAX_CHAT;
+      list = rows.slice(0, MAX_CHAT).reverse()
+        .map(m => ({ from: (m.direction === "outgoing" ? "business" : "lead") as ChatMessage["from"], text: readableChatText(m.raw, new Map()) || "", at: iso(m.at) }))
+        .filter(m => m.text.trim());
+    }
+  }
+  const [story] = await db.select({ story: leadStories.story }).from(leadStories)
+    .where(and(eq(leadStories.businessAccountId, accountId), eq(leadStories.leadKey, `${ref.channel}:${ref.id}`))).limit(1);
+  const s = story?.story as Record<string, any> | undefined;
+  return {
+    ...base,
+    story: s ? { summary: s.summary ?? null, course: s.course ?? null, nextStep: s.nextStep ?? null } : null,
+    messages: list,
+    more,
+  };
 }

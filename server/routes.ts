@@ -13192,6 +13192,37 @@ Return ONLY the refined instruction, nothing else.`
     }
   });
 
+  // The course by AI for the rows the page shows: { leads: [{ channel, id }] } (at most 10 a call).
+  app.post("/api/super-admin/account-groups/:groupId/unsynced-leads/courses", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const refs = (Array.isArray(req.body?.leads) ? req.body.leads : [])
+        .filter((r: any) => (r?.channel === "website" || r?.channel === "whatsapp") && typeof r?.id === "string" && r.id)
+        .slice(0, 10)
+        .map((r: any) => ({ channel: r.channel, id: r.id }));
+      const { ensureCourses } = await import("./services/groupUnsyncedLeads");
+      res.json({ courses: await ensureCourses(req.params.groupId, refs) });
+    } catch (error: any) {
+      console.error("[Group unsynced leads] courses error:", error);
+      res.status(500).json({ error: "Could not read the courses" });
+    }
+  });
+
+  // One unsynced lead's whole chat for the pop-up (full details: super admins only).
+  app.get("/api/super-admin/account-groups/:groupId/unsynced-leads/:channel/:id/chat", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const { channel, id, groupId } = req.params;
+      if (channel !== "website" && channel !== "whatsapp") return res.status(400).json({ error: "Unknown channel" });
+      const { groupLeadAccount, leadChat } = await import("./services/groupUnsyncedLeads");
+      const accountId = await groupLeadAccount(groupId, { channel, id });
+      const chat = accountId ? await leadChat(accountId, { channel, id }) : null;
+      if (!chat) return res.status(404).json({ error: "This lead could not be found in the group" });
+      res.json(chat);
+    } catch (error: any) {
+      console.error("[Group unsynced leads] chat error:", error);
+      res.status(500).json({ error: "Could not load the chat" });
+    }
+  });
+
   app.get("/api/super-admin/account-groups/:groupId/leadsquared/unsynced-leads", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
       const { groupId } = req.params;
