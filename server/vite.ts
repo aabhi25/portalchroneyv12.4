@@ -106,13 +106,27 @@ export function serveStatic(app: Express) {
     );
   }
 
+  // Files in /assets have their content's fingerprint in the name, so a changed file always gets a new
+  // name: browsers and Cloudflare may keep them for a year without asking again.
+  const longCacheForAssets = (res: express.Response, filePath: string) => {
+    if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    }
+  };
+
   // index: false so "/" reaches the handler below, which puts an agency's name and icon in the page.
-  app.use(express.static(distPath, { index: false }));
-  
+  app.use(express.static(distPath, { index: false, setHeaders: longCacheForAssets }));
+
   // Serve embed bundle for embed routes if it exists
   if (fs.existsSync(embedDistPath)) {
-    app.use("/embed", express.static(embedDistPath));
+    app.use("/embed", express.static(embedDistPath, { setHeaders: longCacheForAssets }));
   }
+
+  // A missing /assets file (an old version's, after a deploy) is a plain 404, never the app page:
+  // the page would otherwise be cached under the file's name, and the app reloads itself on a 404.
+  app.use(["/assets", "/embed/assets"], (_req, res) => {
+    res.status(404).set("Cache-Control", "no-store").end();
+  });
 
   // fall through to appropriate index.html
   app.use("*", (req, res) => {

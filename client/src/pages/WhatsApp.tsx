@@ -71,7 +71,7 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { format, formatDistanceToNow } from "date-fns";
-import * as XLSX from "xlsx";
+import { loadXlsx } from "@/lib/loadXlsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // Helper to parse UTC timestamps correctly
@@ -412,6 +412,7 @@ function parseConditionalMappingsRows(
 
 async function readWorkbookFromFile(file: File): Promise<Record<string, unknown>[]> {
   const data = await file.arrayBuffer();
+  const XLSX = await loadXlsx();
   const wb = XLSX.read(data, { type: "array" });
   const sheetName = wb.SheetNames[0];
   if (!sheetName) return [];
@@ -5069,7 +5070,8 @@ function FlowBuilderSection() {
                             size="sm"
                             className="text-xs h-7"
                             disabled={stepDependsOnFields.filter(Boolean).length === 0}
-                            onClick={() => {
+                            onClick={async () => {
+                              const XLSX = await loadXlsx();
                               const parents = stepDependsOnFields.filter(Boolean);
                               if (parents.length === 0) return;
                               const exampleRow: Record<string, string> = {};

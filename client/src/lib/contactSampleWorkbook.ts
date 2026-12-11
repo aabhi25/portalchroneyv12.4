@@ -7,7 +7,8 @@
  * re-save to CSV would bake that corruption in. Text cells keep the digits, and
  * new rows typed underneath inherit the formatting.
  */
-import * as XLSX from "xlsx";
+import type { WorkSheet } from "xlsx";
+import { loadXlsx, type XlsxModule } from "@/lib/loadXlsx";
 
 const CONTACT_HEADERS = ["phone", "name", "city", "plan", "due_date"];
 
@@ -17,7 +18,7 @@ const SAMPLE_ROWS: string[][] = [
   ["08800224433", "Aditya Nair", "Bengaluru", "Gold", "2026-09-18"],
 ];
 
-function instructionSheet(defaultCountryCode: string | null): XLSX.WorkSheet {
+function instructionSheet(XLSX: XlsxModule, defaultCountryCode: string | null): WorkSheet {
   const codeNote = defaultCountryCode
     ? `This group is set to +${defaultCountryCode}. You can enter local numbers without the country code — they are prefixed automatically when messages are sent.`
     : `This group is set to Mixed, so every number must already include its country code (for example 919810560800).`;
@@ -50,7 +51,7 @@ function instructionSheet(defaultCountryCode: string | null): XLSX.WorkSheet {
   return sheet;
 }
 
-function contactsSheet(): XLSX.WorkSheet {
+function contactsSheet(XLSX: XlsxModule): WorkSheet {
   const sheet = XLSX.utils.aoa_to_sheet([CONTACT_HEADERS, ...SAMPLE_ROWS]);
 
   // Force the phone column to Text so Excel never reinterprets it as a number.
@@ -68,9 +69,10 @@ function contactsSheet(): XLSX.WorkSheet {
 }
 
 /** Build and download the sample workbook. */
-export function downloadContactSampleWorkbook(defaultCountryCode: string | null): void {
+export async function downloadContactSampleWorkbook(defaultCountryCode: string | null): Promise<void> {
+  const XLSX = await loadXlsx();
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, contactsSheet(), "Contacts");
-  XLSX.utils.book_append_sheet(workbook, instructionSheet(defaultCountryCode), "How to fill this in");
+  XLSX.utils.book_append_sheet(workbook, contactsSheet(XLSX), "Contacts");
+  XLSX.utils.book_append_sheet(workbook, instructionSheet(XLSX, defaultCountryCode), "How to fill this in");
   XLSX.writeFile(workbook, "contact-import-sample.xlsx");
 }

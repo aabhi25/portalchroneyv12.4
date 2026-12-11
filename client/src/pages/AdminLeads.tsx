@@ -75,7 +75,7 @@ import { LeadDetailsSheet, websiteRowFromLead } from "@/components/leads/LeadDet
 import { WhatsappChatDialog } from "@/components/leads/WhatsappChatDialog";
 
 import { format, subDays, startOfDay, endOfDay } from "date-fns";
-import * as XLSX from "xlsx";
+import { loadXlsx } from "@/lib/loadXlsx";
 
 type DatePreset = 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
 
@@ -627,6 +627,7 @@ export default function AdminLeads({ channel }: { channel?: LeadChannel } = {}) 
   };
 
   const handleExport = async () => {
+    const XLSX = await loadXlsx();
     let deliveredExportId: string | null = null;
     let deliveredRecordCount = 0;
     try {

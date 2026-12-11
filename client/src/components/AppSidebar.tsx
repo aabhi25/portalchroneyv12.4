@@ -27,7 +27,7 @@ import { Package, HelpCircle, ShieldCheck, LogOut, Contact, Home, Building2, Spa
 import { Badge } from "@/components/ui/badge";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import type { MeResponseDto } from "@shared/dto";
-import { AGENCY_NAV } from "@/pages/agency/AgencyPortal";
+import { AGENCY_NAV } from "@/pages/agency/agencyNav";
 import { BrandMark } from "@/components/BrandMark";
 import { GroupAdminGroupPicker } from "@/components/groupAdmin/GroupPicker";
 import { useBrand } from "@/lib/brand";

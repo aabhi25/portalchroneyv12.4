@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef, lazy, Suspense, type ReactNode } from "react";
+import { useState, useEffect, useRef, Suspense, type ReactNode } from "react";
+import { lazyPage, lazyNamed } from "@/lib/lazyPage";
+import { PageLoadBoundary } from "@/components/PageLoadBoundary";
 import { Switch, Route, useLocation, Redirect } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -8,150 +10,165 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { HubFrame, usesHubLayout } from "@/components/hub/HubFrame";
-import HomeDashboard from "@/pages/HomeDashboard";
-import AreaSettingsPage from "@/pages/hub/AreaSettingsPage";
-import WhatsAppHub from "@/components/whatsapp/WhatsAppHub";
+const HomeDashboard = lazyPage(() => import("@/pages/HomeDashboard"));
+const AreaSettingsPage = lazyPage(() => import("@/pages/hub/AreaSettingsPage"));
+const WhatsAppHub = lazyPage(() => import("@/components/whatsapp/WhatsAppHub"));
 import type { HubAreaId } from "@/navigation/hubAreas";
-import AdminProducts from "@/pages/AdminProducts";
-import WhatsAppCampaigns from "@/pages/WhatsAppCampaigns";
-import WhatsAppCampaignAutomationForm from "@/pages/WhatsAppCampaignAutomationForm";
-import WhatsAppCampaignAutomationDetail from "@/pages/WhatsAppCampaignAutomationDetail";
-import WhatsAppNewCampaign from "@/pages/WhatsAppNewCampaign";
-import WhatsAppCampaignDetail from "@/pages/WhatsAppCampaignDetail";
-import WhatsAppCampaignConversations from "@/pages/WhatsAppCampaignConversations";
-import WhatsAppFlowSettings from "@/pages/WhatsAppFlowSettings";
-import WhatsAppCampaignResults from "@/pages/WhatsAppCampaignResults";
-import WhatsAppOptOuts from "@/pages/WhatsAppOptOuts";
-import WhatsAppAiWorkbooks from "@/pages/WhatsAppAiWorkbooks";
-import WhatsAppEditCampaign from "@/pages/WhatsAppEditCampaign";
-import WhatsAppTemplates from "@/pages/WhatsAppTemplates";
-import WhatsAppContactGroups from "@/pages/WhatsAppContactGroups";
+const AdminProducts = lazyPage(() => import("@/pages/AdminProducts"));
+const WhatsAppCampaigns = lazyPage(() => import("@/pages/WhatsAppCampaigns"));
+const WhatsAppCampaignAutomationForm = lazyPage(() => import("@/pages/WhatsAppCampaignAutomationForm"));
+const WhatsAppCampaignAutomationDetail = lazyPage(() => import("@/pages/WhatsAppCampaignAutomationDetail"));
+const WhatsAppNewCampaign = lazyPage(() => import("@/pages/WhatsAppNewCampaign"));
+const WhatsAppCampaignDetail = lazyPage(() => import("@/pages/WhatsAppCampaignDetail"));
+const WhatsAppCampaignConversations = lazyPage(() => import("@/pages/WhatsAppCampaignConversations"));
+const WhatsAppFlowSettings = lazyPage(() => import("@/pages/WhatsAppFlowSettings"));
+const WhatsAppCampaignResults = lazyPage(() => import("@/pages/WhatsAppCampaignResults"));
+const WhatsAppOptOuts = lazyPage(() => import("@/pages/WhatsAppOptOuts"));
+const WhatsAppAiWorkbooks = lazyPage(() => import("@/pages/WhatsAppAiWorkbooks"));
+const WhatsAppEditCampaign = lazyPage(() => import("@/pages/WhatsAppEditCampaign"));
+const WhatsAppTemplates = lazyPage(() => import("@/pages/WhatsAppTemplates"));
+const WhatsAppContactGroups = lazyPage(() => import("@/pages/WhatsAppContactGroups"));
 import { RequireWhatsappMarketing } from "@/components/RequireWhatsappMarketing";
-import WhatsAppContactGroupDetail from "@/pages/WhatsAppContactGroupDetail";
-import AdminFaqs from "@/pages/AdminFaqs";
-import AdminLeads from "@/pages/AdminLeads";
-import QuestionBank from "@/pages/QuestionBank";
-import SupportTickets from "@/pages/support-tickets";
-import TicketDetail from "@/pages/ticket-detail";
-import AutomationAnalytics from "@/pages/automation-analytics";
-import About from "@/pages/About";
-import SettingsHub from "@/pages/SettingsHub";
+const WhatsAppContactGroupDetail = lazyPage(() => import("@/pages/WhatsAppContactGroupDetail"));
+const AdminFaqs = lazyPage(() => import("@/pages/AdminFaqs"));
+const AdminLeads = lazyPage(() => import("@/pages/AdminLeads"));
+const QuestionBank = lazyPage(() => import("@/pages/QuestionBank"));
+const SupportTickets = lazyPage(() => import("@/pages/support-tickets"));
+const TicketDetail = lazyPage(() => import("@/pages/ticket-detail"));
+const AutomationAnalytics = lazyPage(() => import("@/pages/automation-analytics"));
+const About = lazyPage(() => import("@/pages/About"));
+const SettingsHub = lazyPage(() => import("@/pages/SettingsHub"));
 import { SETTINGS_PATHS, LEGACY_SETTINGS_REDIRECTS } from "@/pages/settings/settingsPaths";
-import TrainChroney from "@/pages/TrainChroney";
-import Insights from "@/pages/Insights";
-import AIInsights from "@/pages/AIInsights";
-import Conversations from "@/pages/Conversations";
-import Calendar from "@/pages/Calendar";
-import SuperAdmin from "@/pages/SuperAdmin";
-import SuperAdminSettings from "@/pages/SuperAdminSettings";
-import SuperAdminCosts from "@/pages/SuperAdminCosts";
-import SuperAdminUsage from "@/pages/SuperAdminUsage";
-import SuperAdminMIS from "@/pages/SuperAdminMIS";
-import SuperAdminDemo from "@/pages/SuperAdminDemo";
-import SuperAdminChatApis from "@/pages/SuperAdminChatApis";
-import SuperAdminAccountGroups from "@/pages/SuperAdminAccountGroups";
-import SuperAdminR2Settings from "@/pages/SuperAdminR2Settings";
-import SuperAdminServerInfo from "@/pages/SuperAdminServerInfo";
-import SuperAdminLiveLogs from "@/pages/SuperAdminLiveLogs";
-import SuperAdminAuditLogs from "@/pages/SuperAdminAuditLogs";
-import SuperAdminToday from "@/pages/SuperAdminToday";
-import SuperAdminGroupPage from "@/pages/SuperAdminGroupPage";
-import SuperAdminAgencies from "@/pages/SuperAdminAgencies";
-import SuperAdminAgencyPage from "@/pages/SuperAdminAgencyPage";
+const TrainChroney = lazyPage(() => import("@/pages/TrainChroney"));
+const Insights = lazyPage(() => import("@/pages/Insights"));
+const AIInsights = lazyPage(() => import("@/pages/AIInsights"));
+const Conversations = lazyPage(() => import("@/pages/Conversations"));
+const Calendar = lazyPage(() => import("@/pages/Calendar"));
+const SuperAdmin = lazyPage(() => import("@/pages/SuperAdmin"));
+const SuperAdminSettings = lazyPage(() => import("@/pages/SuperAdminSettings"));
+const SuperAdminCosts = lazyPage(() => import("@/pages/SuperAdminCosts"));
+const SuperAdminUsage = lazyPage(() => import("@/pages/SuperAdminUsage"));
+const SuperAdminMIS = lazyPage(() => import("@/pages/SuperAdminMIS"));
+const SuperAdminDemo = lazyPage(() => import("@/pages/SuperAdminDemo"));
+const SuperAdminChatApis = lazyPage(() => import("@/pages/SuperAdminChatApis"));
+const SuperAdminAccountGroups = lazyPage(() => import("@/pages/SuperAdminAccountGroups"));
+const SuperAdminR2Settings = lazyPage(() => import("@/pages/SuperAdminR2Settings"));
+const SuperAdminServerInfo = lazyPage(() => import("@/pages/SuperAdminServerInfo"));
+const SuperAdminLiveLogs = lazyPage(() => import("@/pages/SuperAdminLiveLogs"));
+const SuperAdminAuditLogs = lazyPage(() => import("@/pages/SuperAdminAuditLogs"));
+const SuperAdminToday = lazyPage(() => import("@/pages/SuperAdminToday"));
+const SuperAdminGroupPage = lazyPage(() => import("@/pages/SuperAdminGroupPage"));
+const SuperAdminAgencies = lazyPage(() => import("@/pages/SuperAdminAgencies"));
+const SuperAdminAgencyPage = lazyPage(() => import("@/pages/SuperAdminAgencyPage"));
 // Invoices & billing load on first visit (the PDF printing pulls in react-dom/server).
-const BillingInvoices = lazy(() => import("@/pages/billing/InvoicesListPage"));
-const BillingList = lazy(() => import("@/pages/billing/BillingListPage"));
-const BillingCompany = lazy(() => import("@/pages/billing/BillingCompanyPage"));
-const BillingRevenue = lazy(() => import("@/pages/billing/RevenuePage"));
-const InvoiceEditor = lazy(() => import("@/pages/billing/InvoiceEditorPage"));
+const BillingInvoices = lazyPage(() => import("@/pages/billing/InvoicesListPage"));
+const BillingList = lazyPage(() => import("@/pages/billing/BillingListPage"));
+const BillingCompany = lazyPage(() => import("@/pages/billing/BillingCompanyPage"));
+const BillingRevenue = lazyPage(() => import("@/pages/billing/RevenuePage"));
+const InvoiceEditor = lazyPage(() => import("@/pages/billing/InvoiceEditorPage"));
 // AI assessment pilot (Education › Assessment, super admins viewing an account) loads on first visit.
-const AssessmentsHome = lazy(() => import("@/pages/answerChecking/AssessmentsHome"));
-const AssessmentEditor = lazy(() => import("@/pages/answerChecking/AssessmentEditor"));
-const AssessmentPage = lazy(() => import("@/pages/answerChecking/AssessmentPage"));
-const AssessmentRules = lazy(() => import("@/pages/answerChecking/SettingsPage"));
-const AssessmentEarlier = lazy(() => import("@/pages/answerChecking/EarlierPapersPage"));
-const AnswerCheckDetail = lazy(() => import("@/pages/answerChecking/CheckDetailPage"));
-const AnswerCheckPaper = lazy(() => import("@/pages/answerChecking/PaperDetailPage"));
+const AssessmentsHome = lazyPage(() => import("@/pages/answerChecking/AssessmentsHome"));
+const AssessmentEditor = lazyPage(() => import("@/pages/answerChecking/AssessmentEditor"));
+const AssessmentPage = lazyPage(() => import("@/pages/answerChecking/AssessmentPage"));
+const AssessmentRules = lazyPage(() => import("@/pages/answerChecking/SettingsPage"));
+const AssessmentEarlier = lazyPage(() => import("@/pages/answerChecking/EarlierPapersPage"));
+const AnswerCheckDetail = lazyPage(() => import("@/pages/answerChecking/CheckDetailPage"));
+const AnswerCheckPaper = lazyPage(() => import("@/pages/answerChecking/PaperDetailPage"));
 const billingPage = (page: ReactNode) => <Suspense fallback={<p className="text-sm text-gray-500">Loading…</p>}>{page}</Suspense>;
-import { AgencyClientsPage, AgencyClientPage, AgencyStatementPage, AgencyTeamPage, AgencyBrandPage, AgencyPackagesPage, AgencyEmailPage } from "@/pages/agency/AgencyPortal";
+
+/** Shown for the moment a page's own file is loading (pages load on demand, see lib/lazyPage). */
+function PageLoading({ fullScreen = false }: { fullScreen?: boolean }) {
+  return (
+    <div className={`flex items-center justify-center ${fullScreen ? "h-screen w-screen bg-background" : "py-24"}`}>
+      <div className="w-8 h-8 border-4 border-purple-600 border-t-transparent rounded-full animate-spin" aria-label="Loading" />
+    </div>
+  );
+}
+const AgencyClientsPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyClientsPage");
+const AgencyClientPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyClientPage");
+const AgencyStatementPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyStatementPage");
+const AgencyTeamPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyTeamPage");
+const AgencyBrandPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyBrandPage");
+const AgencyPackagesPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyPackagesPage");
+const AgencyEmailPage = lazyNamed(() => import("@/pages/agency/AgencyPortal"), "AgencyEmailPage");
 import { AgencyViewingBanner } from "@/components/agency/AgencyViewingBanner";
 import { setBrand, useBrand } from "@/lib/brand";
 import type { PublicBrand } from "@shared/agency";
-import { LiveAvatarPlatformCard } from "@/components/LiveAvatarPlatformCard";
-import { GeminiPlatformKeyCard } from "@/components/photoSearch/GeminiKeyEditor";
+const LiveAvatarPlatformCard = lazyNamed(() => import("@/components/LiveAvatarPlatformCard"), "LiveAvatarPlatformCard");
+const GeminiPlatformKeyCard = lazyNamed(() => import("@/components/photoSearch/GeminiKeyEditor"), "GeminiPlatformKeyCard");
 import { SuperAdminFrame, isSuperAdminHome } from "@/components/superadmin/SuperAdminFrame";
-import PublicDemo from "@/pages/PublicDemo";
-import PublicChat from "@/pages/PublicChat";
-import DesignVote from "@/pages/DesignVote";
+const PublicDemo = lazyPage(() => import("@/pages/PublicDemo"));
+const PublicChat = lazyPage(() => import("@/pages/PublicChat"));
+const DesignVote = lazyPage(() => import("@/pages/DesignVote"));
 import Login from "@/pages/Login";
 import ChangePassword from "@/pages/ChangePassword";
-import ResetPassword from "@/pages/ResetPassword";
-import Home from "@/pages/Home";
-import EmbedChat from "@/pages/EmbedChat";
-import GuidanceChat from "@/pages/GuidanceChat";
-import VoiceEmbed from "@/pages/VoiceEmbed";
-import VoiceOrbEmbed from "@/pages/VoiceOrbEmbed";
-import ImportExcel from "@/pages/ImportExcel";
-import Shopify from "@/pages/Shopify";
-import WooCommerce from "@/pages/WooCommerce";
-import DemoOrders from "@/pages/DemoOrders";
-import ScanDocs from "@/pages/ScanDocs";
-import UrlTraining from "@/pages/UrlTraining";
-import ConversationJourneys from "@/pages/ConversationJourneys";
-import GuidanceCampaigns from "@/pages/GuidanceCampaigns";
-import EditGuidanceCampaign from "@/pages/EditGuidanceCampaign";
-import GuidanceCampaignSettings from "@/pages/GuidanceCampaignSettings";
-import EditProactiveGuidanceRule from "@/pages/EditProactiveGuidanceRule";
-import SmartDiscountsHub from "@/pages/SmartDiscountsHub";
-import UrgencyOffersSettings from "@/pages/UrgencyOffersSettings";
-import ExitIntentSettings from "@/pages/ExitIntentSettings";
-import IdleTimeoutSettings from "@/pages/IdleTimeoutSettings";
-import JewelryShowcase from "@/pages/JewelryShowcase";
-import VistaInsights from "@/pages/VistaInsights";
-import DesignStudioRequests from "@/pages/DesignStudioRequests";
-import DesignStudioSetup from "@/pages/DesignStudioSetup";
-import Uploads from "@/pages/Uploads";
-import JewelryImageGenerator from "@/pages/JewelryImageGenerator";
-import GroupAdminDashboard from "@/pages/GroupAdminDashboard";
-import GroupAdminInsightsHub from "@/pages/GroupAdminInsightsHub";
-import RazorpayRizeDemo from "@/pages/RazorpayRizeDemo";
-import WhatsApp from "@/pages/WhatsApp";
-import WhatsAppSectionHub from "@/pages/WhatsAppSectionHub";
-import StoreSheet from "@/pages/StoreSheet";
-import WhatsAppAISetup from "@/pages/WhatsAppAISetup";
-import DocumentTypeEditor from "@/pages/DocumentTypeEditor";
-import WAInsights from "@/pages/WAInsights";
-import InstagramConversations from "@/pages/InstagramConversations";
-import InstagramFlows from "@/pages/InstagramFlows";
-import InstagramInsights from "@/pages/InstagramInsights";
-import InstagramComments from "@/pages/InstagramComments";
-import FacebookConversations from "@/pages/FacebookConversations";
-import FacebookFlows from "@/pages/FacebookFlows";
-import FacebookInsights from "@/pages/FacebookInsights";
-import FacebookComments from "@/pages/FacebookComments";
-import TrainingHome from "@/pages/TrainingHome";
-import MenuBuilder from "@/pages/MenuBuilder";
-import SmartReplies from "@/pages/SmartReplies";
+const ResetPassword = lazyPage(() => import("@/pages/ResetPassword"));
+const Home = lazyPage(() => import("@/pages/Home"));
+const EmbedChat = lazyPage(() => import("@/pages/EmbedChat"));
+const GuidanceChat = lazyPage(() => import("@/pages/GuidanceChat"));
+const VoiceEmbed = lazyPage(() => import("@/pages/VoiceEmbed"));
+const VoiceOrbEmbed = lazyPage(() => import("@/pages/VoiceOrbEmbed"));
+const ImportExcel = lazyPage(() => import("@/pages/ImportExcel"));
+const Shopify = lazyPage(() => import("@/pages/Shopify"));
+const WooCommerce = lazyPage(() => import("@/pages/WooCommerce"));
+const DemoOrders = lazyPage(() => import("@/pages/DemoOrders"));
+const ScanDocs = lazyPage(() => import("@/pages/ScanDocs"));
+const UrlTraining = lazyPage(() => import("@/pages/UrlTraining"));
+const ConversationJourneys = lazyPage(() => import("@/pages/ConversationJourneys"));
+const GuidanceCampaigns = lazyPage(() => import("@/pages/GuidanceCampaigns"));
+const EditGuidanceCampaign = lazyPage(() => import("@/pages/EditGuidanceCampaign"));
+const GuidanceCampaignSettings = lazyPage(() => import("@/pages/GuidanceCampaignSettings"));
+const EditProactiveGuidanceRule = lazyPage(() => import("@/pages/EditProactiveGuidanceRule"));
+const SmartDiscountsHub = lazyPage(() => import("@/pages/SmartDiscountsHub"));
+const UrgencyOffersSettings = lazyPage(() => import("@/pages/UrgencyOffersSettings"));
+const ExitIntentSettings = lazyPage(() => import("@/pages/ExitIntentSettings"));
+const IdleTimeoutSettings = lazyPage(() => import("@/pages/IdleTimeoutSettings"));
+const JewelryShowcase = lazyPage(() => import("@/pages/JewelryShowcase"));
+const VistaInsights = lazyPage(() => import("@/pages/VistaInsights"));
+const DesignStudioRequests = lazyPage(() => import("@/pages/DesignStudioRequests"));
+const DesignStudioSetup = lazyPage(() => import("@/pages/DesignStudioSetup"));
+const Uploads = lazyPage(() => import("@/pages/Uploads"));
+const JewelryImageGenerator = lazyPage(() => import("@/pages/JewelryImageGenerator"));
+const GroupAdminDashboard = lazyPage(() => import("@/pages/GroupAdminDashboard"));
+const GroupAdminInsightsHub = lazyPage(() => import("@/pages/GroupAdminInsightsHub"));
+const RazorpayRizeDemo = lazyPage(() => import("@/pages/RazorpayRizeDemo"));
+const WhatsApp = lazyPage(() => import("@/pages/WhatsApp"));
+const WhatsAppSectionHub = lazyPage(() => import("@/pages/WhatsAppSectionHub"));
+const StoreSheet = lazyPage(() => import("@/pages/StoreSheet"));
+const WhatsAppAISetup = lazyPage(() => import("@/pages/WhatsAppAISetup"));
+const DocumentTypeEditor = lazyPage(() => import("@/pages/DocumentTypeEditor"));
+const WAInsights = lazyPage(() => import("@/pages/WAInsights"));
+const InstagramConversations = lazyPage(() => import("@/pages/InstagramConversations"));
+const InstagramFlows = lazyPage(() => import("@/pages/InstagramFlows"));
+const InstagramInsights = lazyPage(() => import("@/pages/InstagramInsights"));
+const InstagramComments = lazyPage(() => import("@/pages/InstagramComments"));
+const FacebookConversations = lazyPage(() => import("@/pages/FacebookConversations"));
+const FacebookFlows = lazyPage(() => import("@/pages/FacebookFlows"));
+const FacebookInsights = lazyPage(() => import("@/pages/FacebookInsights"));
+const FacebookComments = lazyPage(() => import("@/pages/FacebookComments"));
+const TrainingHome = lazyPage(() => import("@/pages/TrainingHome"));
+const MenuBuilder = lazyPage(() => import("@/pages/MenuBuilder"));
+const SmartReplies = lazyPage(() => import("@/pages/SmartReplies"));
 import TrainingNavTabs from "@/components/TrainingNavTabs";
 // AI Calling (C)
 import { RequireAiCalling } from "@/components/calling/RequireAiCalling";
 import { AiCallingHost } from "@/components/calling/AiCallingHost";
-import CallingCalls from "@/pages/calling/CallingCalls";
-import CallingTry from "@/pages/calling/CallingTry";
-import CallingSettings from "@/pages/calling/CallingSettings";
-import CallingDoNotCall from "@/pages/calling/CallingDoNotCall";
-import K12Content from "@/pages/K12Content";
-import K12TopicDetail from "@/pages/K12TopicDetail";
-import K12Guardrails from "@/pages/K12Guardrails";
-import TopScholarAdmin from "@/pages/TopScholarAdmin";
-import TopScholarContent from "@/pages/TopScholarContent";
-import TopScholarWidgetTester from "@/pages/TopScholarWidgetTester";
-import TopScholarAnalytics from "@/pages/TopScholarAnalytics";
-import TopScholarDebug from "@/pages/TopScholarDebug";
-import ContentSync from "@/pages/ContentSync";
+const CallingCalls = lazyPage(() => import("@/pages/calling/CallingCalls"));
+const CallingTry = lazyPage(() => import("@/pages/calling/CallingTry"));
+const CallingSettings = lazyPage(() => import("@/pages/calling/CallingSettings"));
+const CallingDoNotCall = lazyPage(() => import("@/pages/calling/CallingDoNotCall"));
+const K12Content = lazyPage(() => import("@/pages/K12Content"));
+const K12TopicDetail = lazyPage(() => import("@/pages/K12TopicDetail"));
+const K12Guardrails = lazyPage(() => import("@/pages/K12Guardrails"));
+const TopScholarAdmin = lazyPage(() => import("@/pages/TopScholarAdmin"));
+const TopScholarContent = lazyPage(() => import("@/pages/TopScholarContent"));
+const TopScholarWidgetTester = lazyPage(() => import("@/pages/TopScholarWidgetTester"));
+const TopScholarAnalytics = lazyPage(() => import("@/pages/TopScholarAnalytics"));
+const TopScholarDebug = lazyPage(() => import("@/pages/TopScholarDebug"));
+const ContentSync = lazyPage(() => import("@/pages/ContentSync"));
 import { isTopScholarSuperAdminView } from "@/lib/accountAccess";
-import JobPortalJobs from "@/pages/JobPortalJobs";
-import JobPortalApplicants from "@/pages/JobPortalApplicants";
+const JobPortalJobs = lazyPage(() => import("@/pages/JobPortalJobs"));
+const JobPortalApplicants = lazyPage(() => import("@/pages/JobPortalApplicants"));
 import NotFound from "@/pages/not-found";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { UsageLimitBanner } from "@/components/UsageLimitBanner";
@@ -276,6 +293,8 @@ function AppContent({ currentUser }: { currentUser: MeResponseDto | null }) {
         <div className="flex-1 overflow-auto">
           <HubFrame user={user}>
           <SuperAdminFrame user={user}>
+          <PageLoadBoundary resetKey={location}>
+          <Suspense fallback={<PageLoading />}>
           <Switch>
             <Route path="/admin/content-sync">
               {() => canManageTopScholarContent ? <ContentSync /> : <Redirect to="/" />}
@@ -560,6 +579,8 @@ function AppContent({ currentUser }: { currentUser: MeResponseDto | null }) {
             )}
             <Route component={NotFound} />
           </Switch>
+          </Suspense>
+          </PageLoadBoundary>
           </SuperAdminFrame>
           </HubFrame>
         </div>
@@ -642,7 +663,11 @@ function AppWithProviders() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <AppWithProviders />
+      <PageLoadBoundary>
+        <Suspense fallback={<PageLoading fullScreen />}>
+          <AppWithProviders />
+        </Suspense>
+      </PageLoadBoundary>
       <ConfirmDialogHost />
     </QueryClientProvider>
   );

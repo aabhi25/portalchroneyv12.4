@@ -7,7 +7,8 @@
  * who chose it. The server still recomputes every verdict — see
  * `shared/contactImport.ts`.
  */
-import * as XLSX from "xlsx";
+import type { CellObject, WorkSheet } from "xlsx";
+import { loadXlsx, type XlsxModule } from "@/lib/loadXlsx";
 import {
   MAX_IMPORT_ROWS,
   decodeTextBytes,
@@ -41,7 +42,7 @@ function looksLikeWorkbook(bytes: Uint8Array, fileName: string): boolean {
   return false;
 }
 
-function formatExcelDate(serial: number): string {
+function formatExcelDate(XLSX: XlsxModule, serial: number): string {
   const parsed: any = (XLSX as any).SSF?.parse_date_code?.(serial);
   if (!parsed) return numberToPlainString(serial);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -57,13 +58,13 @@ function formatExcelDate(serial: number): string {
  * 12-digit phone number displays as `9.19811E+11` in Excel, and taking the
  * display string is exactly how phone lists get silently corrupted.
  */
-function cellToString(cell: XLSX.CellObject | undefined): string {
+function cellToString(XLSX: XlsxModule, cell: CellObject | undefined): string {
   if (!cell || cell.v == null) return "";
   switch (cell.t) {
     case "n": {
       const num = cell.v as number;
       const fmt = cell.z ? String(cell.z) : "";
-      if (fmt && (XLSX as any).SSF?.is_date?.(fmt)) return formatExcelDate(num);
+      if (fmt && (XLSX as any).SSF?.is_date?.(fmt)) return formatExcelDate(XLSX, num);
       return numberToPlainString(num);
     }
     case "b":
@@ -83,7 +84,7 @@ function cellToString(cell: XLSX.CellObject | undefined): string {
   }
 }
 
-function sheetToRecords(worksheet: XLSX.WorkSheet): SourceRecord[] {
+function sheetToRecords(XLSX: XlsxModule, worksheet: WorkSheet): SourceRecord[] {
   const ref = worksheet["!ref"];
   if (!ref) return [];
   const range = XLSX.utils.decode_range(ref);
@@ -99,7 +100,7 @@ function sheetToRecords(worksheet: XLSX.WorkSheet): SourceRecord[] {
   for (let r = range.s.r; r <= range.e.r; r++) {
     const values: string[] = [];
     for (let c = range.s.c; c <= lastColumn; c++) {
-      values.push(cellToString(worksheet[XLSX.utils.encode_cell({ r, c })]));
+      values.push(cellToString(XLSX, worksheet[XLSX.utils.encode_cell({ r, c })]));
     }
     // `r` is zero-based within the sheet, so +1 gives the row number the user
     // sees in Excel — including when the used range starts part-way down.
@@ -117,10 +118,11 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadshee
     // exposes the number format as a fallback. Without them a due date reads
     // back as its raw serial (46000), which is meaningless to a person and
     // useless to the AI that later reads these as contact details.
+    const XLSX = await loadXlsx();
     const workbook = XLSX.read(bytes, { type: "array", cellDates: true, cellNF: true });
     const recordsBySheet: Record<string, SourceRecord[]> = {};
     for (const name of workbook.SheetNames) {
-      recordsBySheet[name] = sheetToRecords(workbook.Sheets[name]);
+      recordsBySheet[name] = sheetToRecords(XLSX, workbook.Sheets[name]);
     }
     if (workbook.SheetNames.length === 0) throw new Error("That workbook has no sheets");
     return { kind: "workbook", sheetNames: workbook.SheetNames, recordsBySheet };

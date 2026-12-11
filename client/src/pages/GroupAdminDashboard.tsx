@@ -42,7 +42,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import 'highlight.js/styles/github-dark.css';
 import { format, subDays, startOfDay, endOfDay, startOfMonth, endOfMonth, subMonths } from "date-fns";
-import * as XLSX from "xlsx";
+import { loadXlsx } from "@/lib/loadXlsx";
 import { DEFAULT_LEAD_COLUMNS, LeadColumnsPicker, WebsiteLeadColumnCell, knownLeadColumns, leadColumnIcon, leadColumnLabel, websiteLeadColumnText, type LeadColumnKey } from "@/components/leads/LeadColumns";
 import { LeadDetailsSheet, websiteRowFromLead } from "@/components/leads/LeadDetailsSheet";
 import type { CrmTarget } from "@/components/leads/LeadCrm";
@@ -543,6 +543,7 @@ export default function GroupAdminDashboard() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/group-admin/groups", selectedGroupId, "leads", "whatsapp"] }),
   });
   const exportWhatsappLeadsToExcel = async () => {
+    const XLSX = await loadXlsx();
     if (!selectedGroupId || !selectedGroup?.canViewLeads) return;
     setIsExportingWaLeads(true);
     try {
@@ -813,6 +814,7 @@ export default function GroupAdminDashboard() {
   const showingWaChats = convoChannel === 'whatsapp';
 
   const exportLeadsToExcel = async (unique: boolean) => {
+    const XLSX = await loadXlsx();
     if (!selectedGroupId || !selectedGroup?.canViewLeads) return;
     setIsExportingLeads(true);
     try {
@@ -922,6 +924,7 @@ export default function GroupAdminDashboard() {
   };
 
   const exportConversationsToExcel = async () => {
+    const XLSX = await loadXlsx();
     if (!selectedGroupId || !selectedGroup?.canExportData) return;
     setIsExportingConvo(true);
     try {

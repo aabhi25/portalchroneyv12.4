@@ -7,7 +7,7 @@ import { Progress } from "@/components/ui/progress";
 import { FileSpreadsheet, Download, Upload, ArrowLeft, CheckCircle, AlertCircle, Loader2, Clock, XCircle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
-import * as XLSX from 'xlsx';
+import { loadXlsx } from "@/lib/loadXlsx";
 
 interface ImportJob {
   id: string;
@@ -57,7 +57,8 @@ export default function ImportExcel() {
     }
   }, [activeJob?.status]);
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    const XLSX = await loadXlsx();
     const templateData = [
       {
         'Name': 'Example Product 1',

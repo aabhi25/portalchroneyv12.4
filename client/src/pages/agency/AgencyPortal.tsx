@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Building2, ChevronRight, Plus, Receipt, Trash2, UsersRound, Palette, ExternalLink, Pause, Play, Package, Mail } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { AGENCY_NAV } from "./agencyNav";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -72,14 +73,7 @@ interface ClientRow {
   percentOfLimit: number | null;
 }
 
-export const AGENCY_NAV: { key: string; label: string; href: string; icon: LucideIcon; tint: string; perm?: keyof AgencyPermissions }[] = [
-  { key: "clients", label: "Clients", href: "/agency", icon: Building2, tint: "bg-teal-600" },
-  { key: "packages", label: "Packages", href: "/agency/packages", icon: Package, tint: "bg-amber-500" },
-  { key: "statement", label: "Monthly bill", href: "/agency/statement", icon: Receipt, tint: "bg-emerald-600", perm: "seeStatement" },
-  { key: "team", label: "Team", href: "/agency/team", icon: UsersRound, tint: "bg-indigo-600" },
-  { key: "brand", label: "Brand", href: "/agency/brand", icon: Palette, tint: "bg-fuchsia-600", perm: "editBranding" },
-  { key: "email", label: "Email", href: "/agency/email", icon: Mail, tint: "bg-sky-600", perm: "editEmail" },
-];
+export { AGENCY_NAV };
 
 export function useAgencyPackages() {
   return useQuery<{ packages: AgencyPackageDto[] }>({ queryKey: ["/api/agency/packages"] });
