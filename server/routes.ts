@@ -13207,6 +13207,38 @@ Return ONLY the refined instruction, nothing else.`
     }
   });
 
+  // Download: PDF or Excel (CSV) of the leads the page picked, with the chosen columns (full details).
+  app.post("/api/super-admin/account-groups/:groupId/unsynced-leads/export", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const { EXPORT_MAX_LEADS, isExportColumn } = await import("@shared/unsyncedLeadsExport");
+      const body = req.body || {};
+      const columns = (Array.isArray(body.columns) ? body.columns : []).filter(isExportColumn);
+      const leads = (Array.isArray(body.leads) ? body.leads : [])
+        .filter((r: any) => (r?.channel === "website" || r?.channel === "whatsapp") && typeof r?.id === "string")
+        .slice(0, EXPORT_MAX_LEADS)
+        .map((r: any) => ({ channel: r.channel, id: r.id }));
+      if (!columns.length) return res.status(400).json({ error: "Pick at least one column" });
+      if (!leads.length) return res.status(400).json({ error: "No leads to download" });
+      const { buildUnsyncedLeadsFile } = await import("./services/unsyncedLeadsExport");
+      const out = await buildUnsyncedLeadsFile(req.params.groupId, {
+        format: body.format === "csv" ? "csv" : "pdf",
+        columns,
+        leads,
+        from: typeof body.from === "string" ? body.from : null,
+        to: typeof body.to === "string" ? body.to : null,
+        description: typeof body.description === "string" ? body.description.slice(0, 300) : "",
+      });
+      if (!out) return res.status(404).json({ error: "Account group not found" });
+      res.setHeader("Content-Type", out.contentType);
+      res.setHeader("Content-Disposition", `attachment; filename="${out.fileName}"`);
+      res.setHeader("Cache-Control", "no-store");
+      res.send(out.file);
+    } catch (error: any) {
+      console.error("[Group unsynced leads] export error:", error);
+      res.status(500).json({ error: "Could not make the file" });
+    }
+  });
+
   // One unsynced lead's whole chat for the pop-up (full details: super admins only).
   app.get("/api/super-admin/account-groups/:groupId/unsynced-leads/:channel/:id/chat", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {

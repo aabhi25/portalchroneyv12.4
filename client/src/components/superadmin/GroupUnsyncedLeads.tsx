@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Globe, Loader2, MessageCircle, MessagesSquare, Search } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiRequest } from "@/lib/queryClient";
 import { TemperatureBadge } from "@/components/leads/UnifiedLeadParts";
+import { UnsyncedLeadsDownload, type DownloadRow } from "./UnsyncedLeadsDownload";
 import type { LeadScoreView } from "@shared/leadTimeline";
 
 /** Super admin → account group → "Unsynced leads" (server/services/groupUnsyncedLeads.ts). */
@@ -76,26 +77,6 @@ function rangeDates(key: RangeKey): { from: string | null; to: string | null } {
 
 const when = (v: string | null) =>
   v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
-
-function downloadCsv(rows: Row[], fileName: string) {
-  const cell = (v: string | null | undefined) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const header = ["Name", "Mobile", "WhatsApp number", "Email", "Course", "Score", "Hot / warm / cold", "Chat topics", "Account", "Channel", "Date", "Status", "Error"];
-  const lines = rows.map(r => [
-    r.name, r.phone, r.whatsapp, r.email, r.course, r.score ? String(r.score.score) : "", r.score ? r.score.temperature : "", r.topics.join(", "), r.accountName,
-    r.channel === "whatsapp" ? "WhatsApp" : "Website", r.createdAt ? new Date(r.createdAt).toLocaleString("en-IN") : "",
-    REASONS[r.reason].label, r.error,
-  ].map(cell).join(","));
-  const blob = new Blob(["﻿" + [header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 const PAGE_SIZE = 25;
 const COURSE_BATCH = 5;
@@ -201,6 +182,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
   const [order, setOrder] = useState<"newest" | "hottest">("newest");
   const [page, setPage] = useState(0);
   const [chatRow, setChatRow] = useState<Row | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   // Courses read by AI on this visit, and the rows being read now.
   const [courses, setCourses] = useState<Map<string, CourseState>>(() => new Map());
   const [reading, setReading] = useState<Set<string>>(() => new Set());
@@ -240,28 +222,57 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
   const current = Math.min(page, pages - 1);
   const pageRows = useMemo(() => rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE), [rows, current]);
 
+  /** Reads the course (AI) and the score for these leads, a batch at a time; onDone(n) after each batch. */
+  const readCourses = useCallback(async (todo: LeadRef[], onDone?: (n: number) => void, parallel = 3) => {
+    todo.forEach(r => asked.current.add(keyOf(r)));
+    setReading(prev => new Set([...Array.from(prev), ...todo.map(keyOf)]));
+    const batches: LeadRef[][] = [];
+    for (let i = 0; i < todo.length; i += COURSE_BATCH) batches.push(todo.slice(i, i + COURSE_BATCH));
+    const worker = async () => {
+      for (let batch = batches.shift(); batch; batch = batches.shift()) {
+        const b = batch;
+        await apiRequest<{ courses: (LeadRef & CourseState)[] }>("POST", `/api/super-admin/account-groups/${groupId}/unsynced-leads/courses`, { leads: b })
+          .then(res => setCourses(prev => {
+            const next = new Map(prev);
+            res.courses.forEach(c => next.set(keyOf(c), { course: c.course, score: c.score, status: c.status }));
+            return next;
+          }))
+          .catch(() => { /* the row keeps the course it had */ })
+          .finally(() => {
+            setReading(prev => {
+              const next = new Set(prev);
+              b.forEach(r => next.delete(keyOf(r)));
+              return next;
+            });
+            onDone?.(b.length);
+          });
+      }
+    };
+    await Promise.all(Array.from({ length: parallel }, worker));
+  }, [groupId]);
+
   // Read the course from the chat (AI) for the rows on this page, once per visit.
   useEffect(() => {
     const todo = pageRows.filter(r => !asked.current.has(keyOf(r))).map(r => ({ channel: r.channel, id: r.id }));
-    if (!todo.length) return;
-    todo.forEach(r => asked.current.add(keyOf(r)));
-    setReading(prev => new Set([...Array.from(prev), ...todo.map(keyOf)]));
-    for (let i = 0; i < todo.length; i += COURSE_BATCH) {
-      const batch = todo.slice(i, i + COURSE_BATCH);
-      apiRequest<{ courses: (LeadRef & CourseState)[] }>("POST", `/api/super-admin/account-groups/${groupId}/unsynced-leads/courses`, { leads: batch })
-        .then(res => setCourses(prev => {
-          const next = new Map(prev);
-          res.courses.forEach(c => next.set(keyOf(c), { course: c.course, score: c.score, status: c.status }));
-          return next;
-        }))
-        .catch(() => { /* the row keeps the course it had */ })
-        .finally(() => setReading(prev => {
-          const next = new Set(prev);
-          batch.forEach(r => next.delete(keyOf(r)));
-          return next;
-        }));
-    }
-  }, [pageRows, groupId]);
+    if (todo.length) void readCourses(todo, undefined, 5);
+  }, [pageRows, readCourses]);
+
+  // What the Download pop-up works from: the leads matching the filters, with the latest scores.
+  const downloadRows: DownloadRow[] = useMemo(() => rows.map(r => ({
+    id: r.id,
+    channel: r.channel,
+    createdAt: r.createdAt,
+    score: (courses.get(keyOf(r))?.score || r.score)?.score ?? null,
+    courseRead: r.courseByAi || courses.has(keyOf(r)),
+  })), [rows, courses]);
+  const filterText = [
+    RANGES.find(x => x.key === range)?.label,
+    account !== "all" ? data?.accounts.find(a => a.businessAccountId === account)?.name : null,
+    channel !== "all" ? (channel === "whatsapp" ? "WhatsApp" : "Website") : null,
+    reason !== "all" ? REASONS[reason as Reason]?.label : null,
+    temperature !== "all" ? `${temperature[0].toUpperCase()}${temperature.slice(1)} only` : null,
+    search.trim() ? `Search "${search.trim()}"` : null,
+  ].filter(Boolean).join(", ");
 
   const accountOptions = useMemo(() => [
     { value: "all", label: "All accounts" },
@@ -327,8 +338,7 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
         <Button
           variant="outline"
           disabled={!rows.length}
-          title="Courses not read yet are left as found so far"
-          onClick={() => downloadCsv(rows.map(r => ({ ...r, course: courseOf(r), score: scoreOf(r) })), `unsynced-leads-${(groupName || "group").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()}.csv`)}
+          onClick={() => setDownloadOpen(true)}
           data-testid="unsynced-download"
         >
           <Download className="mr-2 h-4 w-4" />Download
@@ -435,6 +445,16 @@ export default function GroupUnsyncedLeads({ groupId, groupName }: { groupId: st
         </CardContent>
       </Card>
 
+      <UnsyncedLeadsDownload
+        open={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        groupId={groupId}
+        rows={downloadRows}
+        from={from}
+        to={to}
+        filterText={filterText}
+        readCourses={(leads, onDone) => readCourses(leads, onDone)}
+      />
       <ChatDialog groupId={groupId} row={chatRow} course={chatRow ? courseOf(chatRow) : null} score={chatRow ? scoreOf(chatRow) : null} onClose={() => setChatRow(null)} />
     </div>
   );

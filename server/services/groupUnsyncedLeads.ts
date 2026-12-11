@@ -22,7 +22,8 @@ import { leadHasContact } from "../lib/leadContact";
 import { key10 } from "./unifiedLeadsService";
 import type { LeadScoreView } from "@shared/leadTimeline";
 
-export type UnsyncedReason = "not_sent" | "failed" | "sending" | "waiting_journey" | "invalid_phone" | "not_qualified" | "no_crm";
+import type { UnsyncedReason } from "@shared/unsyncedLeadsExport";
+export type { UnsyncedReason };
 
 export interface UnsyncedLeadRow {
   id: string;
