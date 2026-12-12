@@ -32321,12 +32321,20 @@ Return ONLY a valid JSON object in this format:
                 console.log("[MSG91 Webhook] Found existing lead by customer phone:", targetLead.id);
               }
             } else {
-              // No phone in caption - attach to most recent lead from this sender
-              console.log("[MSG91 Webhook] No phone in caption, looking for recent lead from sender");
-              targetLead = await whatsappService.findMostRecentLeadBySender(businessId, senderPhone);
-              if (targetLead) {
-                linkedToExisting = true;
-                console.log("[MSG91 Webhook] Attaching to most recent lead from sender:", targetLead.id);
+              // No phone in caption - attach to most recent lead from this sender. Not when the
+              // journey repeats per lead (staff sharing many customers from one number): the most
+              // recent lead is then another customer's, so the file gets a row of its own.
+              const { whatsappFlowService: flowSvc } = await import("./services/whatsappFlowService");
+              const senderFlow = await flowSvc.getActiveFlow(businessId).catch(() => null);
+              if (senderFlow?.repeatMode === "loop") {
+                console.log("[MSG91 Webhook] Journey repeats per lead — not filing this file on the sender's previous lead");
+              } else {
+                console.log("[MSG91 Webhook] No phone in caption, looking for recent lead from sender");
+                targetLead = await whatsappService.findMostRecentLeadBySender(businessId, senderPhone);
+                if (targetLead) {
+                  linkedToExisting = true;
+                  console.log("[MSG91 Webhook] Attaching to most recent lead from sender:", targetLead.id);
+                }
               }
             }
           }

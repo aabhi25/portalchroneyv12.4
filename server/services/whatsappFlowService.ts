@@ -5742,10 +5742,13 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       return { handled: false, shouldFallbackToAI: true };
     }
 
-    const session = await this.getActiveSession(businessAccountId, senderPhone);
+    let session = await this.getActiveSession(businessAccountId, senderPhone);
 
     if (!session) {
-      return { handled: false, shouldFallbackToAI: true };
+      // Staff often share the next customer's Aadhaar / PAN before typing anything: start the
+      // journey so the document is read and kept for the new lead (not filed on an older one).
+      session = await this.startJourneyFromDocument(businessAccountId, senderPhone, activeFlow);
+      if (!session) return { handled: false, shouldFallbackToAI: true };
     }
 
     const collectedDataForGuard = (session.collectedData as Record<string, any>) || {};
@@ -6127,8 +6130,9 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       }
     }
 
-    let currentStep = steps.find((s) => s.stepKey === session.currentStepKey);
+    let currentStep = steps.find((s) => s.stepKey === session!.currentStepKey);
     const sessionData = (session.collectedData as Record<string, any>) || {};
+    let earlyDocTypes: any[] | null = null;
 
     // Adaptive journeys accept a document before the configured upload step.
     // Keep the user's real position intact and remember the upload step only
@@ -6139,15 +6143,19 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       currentStep.type !== "upload" &&
       !this.isUpdateFlowStep(session.currentStepKey)
     ) {
+      const openUploads = this.uploadStepsStillOpen(steps, sessionData);
       const uploadStep = sessionData._adaptiveUploadStepKey
         ? steps.find(step => step.stepKey === sessionData._adaptiveUploadStepKey)
-        : steps.find(step => step.type === "upload" && !(step as any).paused);
+        : openUploads[0] || steps.find(step => step.type === "upload" && !(step as any).paused);
 
       if (uploadStep?.type === "upload") {
-        sessionData._adaptiveResumeStepKey = session.currentStepKey;
+        sessionData._adaptiveResumeStepKey = sessionData._adaptiveResumeStepKey || session.currentStepKey;
         sessionData._adaptiveUploadStepKey = uploadStep.stepKey;
         await this.updateSessionData(session.id, sessionData);
         currentStep = uploadStep;
+        // Any document the journey still needs is accepted here (a PAN sent before the Aadhaar
+        // isn't turned away); once read, it is filed under its own upload step.
+        earlyDocTypes = this.documentTypesOf(openUploads.length ? openUploads : [uploadStep]);
         console.log(`[WhatsApp Flow] Adaptive mode accepted an early document at "${session.currentStepKey}" using upload step "${uploadStep.stepKey}"`);
       }
     }
@@ -6158,7 +6166,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     }
 
     const options = currentStep.options as FlowStepOptions | null;
-    const documentTypes = options?.documentTypes || [];
+    const documentTypes = earlyDocTypes || options?.documentTypes || [];
 
     if (documentTypes.length === 0) {
       console.log(`[WhatsApp Flow] No document types configured for upload step`);
@@ -6324,6 +6332,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
               console.log(`[WhatsApp Flow] Skipping page for ${dt} — already ${dts.status} in state machine`);
               continue;
             }
+            await this.fileEarlyDocUnderItsStep(visionSession, steps, vResult.documentType, vCollectedData);
             lastProcessedResult = await this.handleDocumentResult(visionSession, activeFlow.id, vResult, vCollectedData, imageUrl);
           }
           return this.handleDocumentResultBatched(visionSession, activeFlow.id, allPages[allPages.length - 1], vCollectedData, lockKey, businessAccountId, senderPhone, imageUrl, lastProcessedResult);
@@ -6411,7 +6420,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
 
       const latestImgSession = await this.getActiveSession(businessAccountId, senderPhone);
       const imgSession = latestImgSession || freshSession;
-      const collectedData = (imgSession.collectedData as Record<string, any>) || {};
+      const collectedData = await this.fileEarlyDocUnderItsStep(imgSession, steps, result?.documentType);
       return this.handleDocumentResultBatched(imgSession, activeFlow.id, result, collectedData, lockKey, businessAccountId, senderPhone, imageUrl);
     });
   }
@@ -7206,13 +7215,9 @@ Return only JSON: {"optionId":"one configured id" | null}`,
         ? remainingDocTypes.map((d: any) => d.label).filter(Boolean)
         : documentTypes.map((d: any) => d.label).filter(Boolean);
       const labelsText = labelsForPrompt.length > 0 ? labelsForPrompt.join(", ") : "the required document";
-      const notes = result?.validationNotes;
-      let rejectionText: string;
-      if (notes && notes.length > 0) {
-        rejectionText = `${notes}. Please upload a clear photo of: ${labelsText}`;
-      } else {
-        rejectionText = `This doesn't appear to be a ${labelsText}. Please upload a clear photo of the required document.`;
-      }
+      // Never the reader's raw note ("actual_type=pan_card, …"): plain words for staff.
+      const { wrongDocumentReply } = await import("./docNoteWording");
+      const rejectionText = wrongDocumentReply(result?.validationNotes, labelsText);
       return {
         handled: true,
         response: { type: "text", text: rejectionText },
@@ -7880,6 +7885,85 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       }
     }
     return null;
+  }
+
+  /** Upload steps (not paused) whose mandatory documents are not all in yet, in journey order. */
+  private uploadStepsStillOpen(steps: WhatsappFlowStep[], data: Record<string, any>): WhatsappFlowStep[] {
+    const docState = this.getDocumentState(data);
+    const collected = data._collectedDocuments || {};
+    const norm = (d: string) => String(d).toLowerCase().replace(/_card$/, "");
+    const have = (docType: string) => docState[norm(docType)]?.status === "complete"
+      || (collected[docType] && collected[docType]?.isValid !== false);
+    return steps.filter(s => s.type === "upload" && !(s as any).paused).filter(s => {
+      const docs = ((s.options as any)?.documentTypes || []) as any[];
+      const mandatory = docs.filter(d => d.isMandatory);
+      return docs.length > 0 && (mandatory.length === 0 ? true : !mandatory.every(d => have(d.docType)));
+    });
+  }
+
+  /** The document types of these upload steps, each once. */
+  private documentTypesOf(uploadSteps: WhatsappFlowStep[]): any[] {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const s of uploadSteps) {
+      for (const d of ((s.options as any)?.documentTypes || []) as any[]) {
+        const key = String(d?.docType || "").toLowerCase().replace(/_card$/, "");
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(d);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A document sent ahead of its question (adaptive journeys): once read, it belongs to the upload
+   * step that asks for that document, so its replies and "still needed" lists are that step's.
+   * Returns the session data (changed in place when given).
+   */
+  private async fileEarlyDocUnderItsStep(session: WhatsappFlowSession, steps: WhatsappFlowStep[], docType: string | null | undefined, data?: Record<string, any>): Promise<Record<string, any>> {
+    const d = data || ((session.collectedData as Record<string, any>) || {});
+    if (!d._adaptiveUploadStepKey || !docType || docType === "unknown") return d;
+    const norm = (x: string) => String(x).toLowerCase().replace(/_card$/, "");
+    const owner = steps.find(s => s.type === "upload" && !(s as any).paused
+      && (((s.options as any)?.documentTypes || []) as any[]).some(dt => norm(dt.docType) === norm(docType)));
+    if (owner && owner.stepKey !== d._adaptiveUploadStepKey) {
+      d._adaptiveUploadStepKey = owner.stepKey;
+      await this.updateSessionData(session.id, d);
+    }
+    return d;
+  }
+
+  private readonly documentStarts = new Map<string, Promise<WhatsappFlowSession | null>>();
+
+  /**
+   * A document with no journey running starts the journey, so it is read and kept for the new
+   * lead. Only for adaptive journeys that ask for documents (they take documents ahead of their
+   * question) and start without a trigger word; a journey meant once per person starts only if
+   * this person hasn't finished it. Photos sent together share one journey.
+   */
+  private async startJourneyFromDocument(businessAccountId: string, senderPhone: string, activeFlow: WhatsappFlow): Promise<WhatsappFlowSession | null> {
+    if (!this.isAdaptiveJourneyEnabled(activeFlow, businessAccountId)) return null;
+    if (activeFlow.triggerKeyword?.trim()) return null;
+    const key = `${businessAccountId}:${senderPhone}`;
+    let pending = this.documentStarts.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const existing = await this.getActiveSession(businessAccountId, senderPhone);
+        if (existing) return existing;
+        const steps = await this.getFlowSteps(activeFlow.id);
+        if (this.uploadStepsStillOpen(steps, {}).length === 0) return null;
+        if (activeFlow.repeatMode !== "loop" && await this.hasCompletedSession(businessAccountId, activeFlow.id, senderPhone)) return null;
+        const startStep = this.getFirstActiveStep(steps);
+        if (!startStep) return null;
+        console.log(`[WhatsApp Flow] Document from ${senderPhone} with no journey running — starting the journey for it`);
+        return this.startSession(businessAccountId, activeFlow.id, senderPhone, startStep.stepKey, activeFlow.sessionTimeout || this.DEFAULT_SESSION_TIMEOUT_MINUTES);
+      })();
+      this.documentStarts.set(key, pending);
+      pending.finally(() => setTimeout(() => this.documentStarts.delete(key), 10_000)).catch(() => {});
+    }
+    await pending;
+    return this.getActiveSession(businessAccountId, senderPhone);
   }
 
   private getFirstActiveStep(steps: WhatsappFlowStep[]): WhatsappFlowStep | null {
