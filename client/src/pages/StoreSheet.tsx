@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import {
-  SHEET_COLUMNS, SHEET_LEVELS, EMI_FORMAT_HINT, parseEmiSchemes, formatEmiSchemes,
-  type EmiScheme, type SheetColumn, type SheetLevel, type StoreSheetRow, type StoreSheetRowInput,
+  SHEET_LEVELS, EMI_FORMAT_HINT, parseEmiSchemes, formatEmiSchemes,
+  type EmiScheme, type SheetLevel, type StoreSheetRow, type StoreSheetRowInput,
 } from "@shared/storeSheet";
-import { LOS_COLUMNS, LOS_COLUMN_HELP, isLosLayout, pickLosColumns, type LosLastImport } from "@shared/storeSheetLos";
+import { LOS_COLUMNS, LOS_COLUMN_HELP, missingLosColumns, pickLosColumns, type LosLastImport } from "@shared/storeSheetLos";
 import { LosImportDialog, type LosImportFile } from "@/components/stores/LosImportDialog";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,14 +60,6 @@ interface SheetResponse {
 }
 
 interface NamedRow { dealer: string; city: string; store: string }
-
-interface ImportPreview {
-  added: (NamedRow & { rowNumber: number })[];
-  changed: (NamedRow & { rowNumber: number; id: string; fields: string[] })[];
-  unchangedCount: number;
-  removed: (NamedRow & { id: string })[];
-  errors: { rowNumber: number; message: string }[];
-}
 
 interface SeedPreview {
   rows: (NamedRow & {
@@ -141,37 +133,6 @@ function updateRowInCache(id: string, fn: (r: StoreSheetRow) => StoreSheetRow) {
 
 // ─── Excel helpers ───────────────────────────────────────────────────────────
 
-const COLUMN_HELP: Record<SheetColumn, string> = {
-  "Dealer": "Dealer name the customer sees in WhatsApp. Required.",
-  "City": "City the customer picks after the dealer. Required.",
-  "Store": "Store name the customer sees. Required. Dealer + City + Store together identify a row.",
-  "EMI Schemes": `EMI options for this store: ${EMI_FORMAT_HINT}. The label is shown to the customer, the scheme ID is sent to the LOS.`,
-  "LOS Dealer Name": "Dealer name exactly as registered in the LOS. Optional — leave blank if it is the same as Dealer.",
-  "LOS Store Name": "Store name exactly as registered in the LOS. Optional — leave blank if it is the same as Store.",
-  "LOS Store ID": "Numeric store ID from the LOS.",
-  "SID": "Store SID from the LOS, used to sign CRM requests.",
-  "Secret": "Store secret from the LOS. Leave blank to keep the secret that is already saved.",
-  "Active": "Yes or No. No = the store is not used anywhere. Blank means Yes.",
-  "Show in Journey": "Yes or No. No = kept for the LOS (e.g. website leads) but not offered in the WhatsApp dropdowns. Blank means Yes.",
-};
-
-const normHeader = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-const HEADER_ALIASES: Partial<Record<SheetColumn, string[]>> = {
-  "EMI Schemes": ["emi", "emischeme", "schemes"],
-  "LOS Store ID": ["storeid", "losid"],
-  "Show in Journey": ["injourney", "showinjourney", "journey"],
-  "Active": ["isactive", "status"],
-};
-
-function autoMap(headers: string[]): Record<SheetColumn, string> {
-  const out = {} as Record<SheetColumn, string>;
-  for (const col of SHEET_COLUMNS) {
-    const wanted = [normHeader(col), ...(HEADER_ALIASES[col] || [])];
-    out[col] = headers.find(h => wanted.includes(normHeader(h))) || "";
-  }
-  return out;
-}
-
 const LOS_WIDTHS = [34, 16, 10, 12, 34, 18, 11, 16];
 
 function losHelpSheet(XLSX: typeof import("xlsx"), notes: string[]) {
@@ -188,14 +149,14 @@ function losHelpSheet(XLSX: typeof import("xlsx"), notes: string[]) {
 async function downloadTemplate() {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
-  const store = ["ACME MOBILES PRIVATE LIMITED", "Pune", 1234, "S01234", "Acme - FC Road - Pune", ""];
+  const store = ["Acme Mobiles", "Pune", 1234, "S01234", "Acme - FC Road - Pune", ""];
   const ws = XLSX.utils.aoa_to_sheet([[...LOS_COLUMNS], [...store, 32, "6/1@4%"], [...store, 34, "12/1@3%"]]);
   ws["!cols"] = LOS_WIDTHS.map(wch => ({ wch }));
   XLSX.utils.book_append_sheet(wb, ws, "Stores");
   XLSX.utils.book_append_sheet(wb, losHelpSheet(XLSX, [
     "One row for each EMI scheme of a store. Replace the example rows with your own.",
     "Short names for WhatsApp are suggested when you upload, and you check every change before it is saved.",
-    "Stores that are not in the file stay as they are. Files in the older layout can still be uploaded.",
+    "Keep the column names in row 1 as they are. Stores that are not in the file stay as they are.",
   ]), "How to fill");
   XLSX.writeFile(wb, "dealers-stores-template.xlsx");
 }
@@ -211,13 +172,13 @@ async function exportRows(rows: StoreSheetRow[]) {
   ws["!cols"] = LOS_WIDTHS.map(wch => ({ wch }));
   XLSX.utils.book_append_sheet(wb, ws, "Stores");
   const names = XLSX.utils.aoa_to_sheet([
-    ["Store_Id", "Dealer on WhatsApp", "City", "Store on WhatsApp", "Active", "In journey"],
+    ["Store_id", "Dealer on WhatsApp", "City", "Store on WhatsApp", "Active", "In journey"],
     ...rows.map(r => [r.losStoreId ?? "", r.dealer, r.city, r.store, yesNo(r.isActive), yesNo(r.inJourney)]),
   ]);
   names["!cols"] = [10, 28, 18, 32, 8, 10].map(wch => ({ wch }));
   XLSX.utils.book_append_sheet(wb, names, "WhatsApp names");
   XLSX.utils.book_append_sheet(wb, losHelpSheet(XLSX, [
-    "Secrets are not exported, so the Secret column is blank. If you upload this file again, blank secrets keep the ones already saved.",
+    "Secrets are not exported, so the Secret_id column is blank. If you upload this file again, blank secrets keep the ones already saved.",
     "The “WhatsApp names” sheet is for reading only.",
   ]), "How to fill");
   XLSX.writeFile(wb, `dealers-stores-${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -779,222 +740,6 @@ function AddStoreDialog({ open, onOpenChange, rows }: { open: boolean; onOpenCha
   );
 }
 
-// ─── Excel upload ────────────────────────────────────────────────────────────
-
-interface ParsedFile {
-  fileName: string;
-  headers: string[];
-  rows: Record<string, unknown>[];
-  mapping: Record<SheetColumn, string>;
-}
-
-function buildImportRows(file: ParsedFile): Record<string, unknown>[] {
-  return file.rows.map(raw => {
-    const out: Record<string, unknown> = {};
-    for (const col of SHEET_COLUMNS) {
-      const h = file.mapping[col];
-      if (h) out[col] = raw[h] ?? "";
-    }
-    return out;
-  });
-}
-
-function ImportFlow({ file, onClose }: { file: ParsedFile | null; onClose: () => void }) {
-  const [mapping, setMapping] = useState<Record<SheetColumn, string> | null>(null);
-  const [needsMapping, setNeedsMapping] = useState(false);
-  const [removeMissing, setRemoveMissing] = useState(false);
-  const [result, setResult] = useState<ImportPreview | null>(null);
-
-  const preview = useMutation({
-    mutationFn: (v: { rows: Record<string, unknown>[]; removeMissing: boolean }) => api<ImportPreview>("POST", "/api/store-sheet/import/preview", v),
-    onSuccess: setResult,
-    onError: e => { showError(e); },
-  });
-  const apply = useMutation({
-    mutationFn: (v: { rows: Record<string, unknown>[]; removeMissing: boolean }) =>
-      api<{ added: number; changed: number; removed: number }>("POST", "/api/store-sheet/import/apply", v),
-    onSuccess: r => {
-      toast({
-        title: "Sheet updated from Excel",
-        description: `${plural(r.added, "store")} added, ${r.changed} changed${r.removed ? `, ${r.removed} removed` : ""}.`,
-      });
-      onClose();
-    },
-    onError: showError,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-  });
-
-  const rowsToSend = useMemo(() => (file && mapping ? buildImportRows({ ...file, mapping }) : []), [file, mapping]);
-
-  useEffect(() => {
-    setResult(null);
-    setRemoveMissing(false);
-    if (!file) { setMapping(null); return; }
-    setMapping(file.mapping);
-    const complete = SHEET_COLUMNS.every(c => file.mapping[c]);
-    setNeedsMapping(!complete);
-    if (complete) preview.mutate({ rows: buildImportRows(file), removeMissing: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file]);
-
-  if (!file || !mapping) return null;
-
-  const runPreview = (rm: boolean) => preview.mutate({ rows: rowsToSend, removeMissing: rm });
-  const requiredMapped = (["Dealer", "City", "Store"] as SheetColumn[]).every(c => mapping[c]);
-
-  if (needsMapping) {
-    return (
-      <Dialog open onOpenChange={o => !o && onClose()}>
-        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Match your columns</DialogTitle>
-            <DialogDescription>
-              Some column names in “{file.fileName}” don't match the template. For each sheet column, pick the column from your file that holds it.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="divide-y rounded-lg border">
-            {SHEET_COLUMNS.map(col => (
-              <div key={col} className="flex items-center justify-between gap-3 p-2.5">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{col}{["Dealer", "City", "Store"].includes(col) && <span className="text-red-500"> *</span>}</p>
-                  <p className="text-xs text-muted-foreground truncate" title={COLUMN_HELP[col]}>{COLUMN_HELP[col]}</p>
-                </div>
-                <Select value={mapping[col] || "__none__"} onValueChange={v => setMapping(m => (m ? { ...m, [col]: v === "__none__" ? "" : v } : m))}>
-                  <SelectTrigger className="w-48 shrink-0" aria-label={`File column for ${col}`}><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Not in my file</SelectItem>
-                    {file.headers.map(h => <SelectItem key={h} value={h}>{h}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">Columns marked “Not in my file” are left as they are for existing stores.</p>
-          <DialogFooter>
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button disabled={!requiredMapped || preview.isPending} onClick={() => { setNeedsMapping(false); runPreview(removeMissing); }}>
-              Continue
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  const nothingToDo = result && result.added.length + result.changed.length + result.removed.length === 0;
-  const hasErrors = !!result && result.errors.length > 0;
-
-  return (
-    <Dialog open onOpenChange={o => !o && onClose()}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Check the changes before saving</DialogTitle>
-          <DialogDescription>From “{file.fileName}” — {plural(file.rows.length, "row")}. Nothing is saved until you click Apply.</DialogDescription>
-        </DialogHeader>
-
-        <div className="rounded-lg border p-3 space-y-2">
-          <label className="flex items-start gap-2 text-sm cursor-pointer">
-            <Checkbox
-              checked={removeMissing}
-              aria-label="Remove stores that are not in this file"
-              onCheckedChange={v => { const b = v === true; setRemoveMissing(b); runPreview(b); }}
-              className="mt-0.5"
-            />
-            <span>Remove stores that are not in this file</span>
-          </label>
-          {removeMissing && (
-            <p className="text-xs text-amber-800 bg-amber-50 rounded px-2 py-1.5">
-              Any store in the sheet that isn't in this file will be deleted, along with its SID and secret. Only tick this if the file is your complete list.
-            </p>
-          )}
-        </div>
-
-        {preview.isPending || !result ? (
-          <div className="flex items-center justify-center py-10 text-muted-foreground">
-            {preview.isPending ? <><Loader2 className="h-5 w-5 mr-2 animate-spin" /> Checking your file…</> : "Couldn't check the file."}
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
-              {[
-                ["New", result.added.length, "text-green-700"],
-                ["Changed", result.changed.length, "text-blue-700"],
-                ["Unchanged", result.unchangedCount, "text-muted-foreground"],
-                ["Removed", result.removed.length, "text-red-700"],
-                ["Errors", result.errors.length, result.errors.length ? "text-red-700" : "text-muted-foreground"],
-              ].map(([label, n, cls]) => (
-                <div key={label as string} className="rounded-lg border p-2">
-                  <p className={`text-xl font-semibold ${cls}`}>{n as number}</p>
-                  <p className="text-xs text-muted-foreground">{label as string}</p>
-                </div>
-              ))}
-            </div>
-
-            {hasErrors && (
-              <Alert className="border-red-200 bg-red-50">
-                <AlertTriangle className="h-4 w-4 text-red-600" />
-                <AlertDescription className="text-red-900 text-sm">
-                  Fix the errors in your file and upload it again. Nothing can be applied while the file has errors.
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <Tabs defaultValue={hasErrors ? "errors" : "added"}>
-              <TabsList className="flex-wrap h-auto">
-                <TabsTrigger value="added">New ({result.added.length})</TabsTrigger>
-                <TabsTrigger value="changed">Changed ({result.changed.length})</TabsTrigger>
-                <TabsTrigger value="removed">Removed ({result.removed.length})</TabsTrigger>
-                <TabsTrigger value="errors">Errors ({result.errors.length})</TabsTrigger>
-              </TabsList>
-              <TabsContent value="added"><PreviewList empty="No new stores." items={result.added.map(r => ({ key: `a${r.rowNumber}`, row: r.rowNumber, text: `${r.dealer} · ${r.city} · ${r.store}` }))} /></TabsContent>
-              <TabsContent value="changed">
-                <PreviewList empty="No changes to existing stores." items={result.changed.map(r => ({ key: r.id, row: r.rowNumber, text: `${r.dealer} · ${r.city} · ${r.store}`, extra: r.fields.join(", ") }))} />
-              </TabsContent>
-              <TabsContent value="removed">
-                <PreviewList
-                  empty={removeMissing ? "No stores will be removed." : "Nothing is removed unless you tick “Remove stores that are not in this file”."}
-                  items={result.removed.map(r => ({ key: r.id, text: `${r.dealer} · ${r.city} · ${r.store}` }))}
-                />
-              </TabsContent>
-              <TabsContent value="errors">
-                <PreviewList empty="No errors." items={result.errors.map((e, i) => ({ key: `e${i}`, row: e.rowNumber, text: e.message, error: true }))} />
-              </TabsContent>
-            </Tabs>
-          </>
-        )}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button
-            onClick={() => apply.mutate({ rows: rowsToSend, removeMissing })}
-            disabled={!result || preview.isPending || hasErrors || !!nothingToDo || apply.isPending}
-          >
-            {apply.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-            {nothingToDo ? "Nothing to change" : "Apply changes"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function PreviewList({ items, empty }: { items: { key: string; row?: number; text: string; extra?: string; error?: boolean }[]; empty: string }) {
-  if (items.length === 0) return <p className="text-sm text-muted-foreground py-6 text-center">{empty}</p>;
-  return (
-    <ul className="max-h-72 overflow-y-auto divide-y rounded-lg border text-sm">
-      {items.map(i => (
-        <li key={i.key} className="flex gap-3 px-3 py-2">
-          {i.row !== undefined && <span className="text-xs text-muted-foreground w-14 shrink-0 pt-0.5">Row {i.row}</span>}
-          <div className="min-w-0">
-            <p className={i.error ? "text-red-700" : ""}>{i.text}</p>
-            {i.extra && <p className="text-xs text-blue-700">Changed: {i.extra}</p>}
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 type Chip = "attention" | "notInJourney" | null;
@@ -1022,7 +767,6 @@ export default function StoreSheet() {
   const [secretDraft, setSecretDraft] = useState("");
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const revealTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const [importFile, setImportFile] = useState<ParsedFile | null>(null);
   const [losFile, setLosFile] = useState<LosImportFile | null>(null);
   const [parsing, setParsing] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1178,8 +922,9 @@ export default function StoreSheet() {
       if (json.length === 0) throw new Error("The first sheet has no rows under the header");
       const headers: string[] = [];
       for (const r of json) for (const k of Object.keys(r)) if (!headers.includes(k)) headers.push(k);
-      if (isLosLayout(headers)) { setLosFile({ fileName: f.name, rows: pickLosColumns(json) }); return; }
-      setImportFile({ fileName: f.name, headers, rows: json, mapping: autoMap(headers) });
+      const missing = missingLosColumns(headers);
+      if (missing.length) throw new Error(`This file is missing the column${missing.length > 1 ? "s" : ""} ${missing.join(", ")}. Download the template and keep its column names in row 1.`);
+      setLosFile({ fileName: f.name, rows: pickLosColumns(json) });
     } catch (err) {
       toast({ title: "Couldn't read the file", description: (err as Error).message, variant: "destructive" });
     } finally {
@@ -1478,7 +1223,6 @@ export default function StoreSheet() {
 
       {/* Dialogs */}
       <AddStoreDialog open={addOpen} onOpenChange={setAddOpen} rows={rows} />
-      <ImportFlow file={importFile} onClose={() => setImportFile(null)} />
       <LosImportDialog file={losFile} api={api} onClose={() => setLosFile(null)} onSaved={() => queryClient.invalidateQueries({ queryKey: QUERY_KEY })} />
 
       <Dialog open={!!secretRow} onOpenChange={o => !o && setSecretRow(null)}>

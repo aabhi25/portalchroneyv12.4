@@ -6,7 +6,7 @@
  */
 import crypto from 'crypto';
 import { formatEmiSchemes } from '@shared/storeSheet';
-import { groupLosRows, isLosLayout, looksCutOff, pickLosColumns, suggestCity, suggestDealerName, suggestStoreName, titleCase } from '@shared/storeSheetLos';
+import { groupLosRows, isLosLayout, looksCutOff, missingLosColumns, pickLosColumns, suggestCity, suggestDealerName, suggestStoreName, titleCase } from '@shared/storeSheetLos';
 
 const url = process.env.DATABASE_URL || '';
 if (process.env.STORE_SHEET_TEST_DB !== '1' || !/@(127\.0\.0\.1|localhost)[:/]/.test(url)) {
@@ -26,11 +26,13 @@ const HV = 'Homevista Decor And Furnishings Private Limited';
 /** Rows as the LOS exports them: one per scheme. */
 const losRows = (o: { dealer?: string; id: number | string; name: string; sid?: string | null; secret?: string | null; city?: string; schemes?: [number | string, string][]; extra?: Record<string, unknown> }) =>
   (o.schemes ?? [[5, '6/1@4%'], [9, '12/1@3%']]).map(([id, label]) => ({
-    Dealer_id: 3, Dealer_name: o.dealer ?? HV, City: o.city ?? '', Store_Id: o.id, SID: o.sid ?? '', Store_Name: o.name, Secret: o.secret ?? '', Scheme_ID: id, EMI_Scheme: label, ...o.extra,
+    Dealer_id: 3, Dealer_Name: o.dealer ?? HV, City: o.city ?? '', Store_id: o.id, SID: o.sid ?? '', Store_Name: o.name, Secret_id: o.secret ?? '', scheme_id: id, Scheme_Name: label, ...o.extra,
   }));
 
 // ── Reading the file ─────────────────────────────────────────────────────────
-expect(isLosLayout(['Dealer_id', 'Dealer_name', 'Store_Id', 'SID', 'Store_Name', 'Secret', 'Scheme_ID', 'EMI_Scheme', 'Active']), "the LOS's own export is recognised, without City");
+expect(isLosLayout(['Dealer_Name', 'City ', 'Store_id', 'SID', 'Store_Name', 'Secret_id', 'scheme_id', 'Scheme_Name']), "Caprion's mapping sheet is the layout (a space after City is fine)");
+eq_(missingLosColumns(['Dealer_name', 'City', 'Store_Id', 'SID', 'Store_Name', 'Secret', 'Scheme_ID', 'EMI_Scheme']), ['Secret_id', 'Scheme_Name'], 'the old names Secret and EMI_Scheme are not taken');
+expect(!isLosLayout(['Dealer_Name', 'Store_id', 'SID', 'Store_Name', 'Secret_id', 'scheme_id', 'Scheme_Name']), 'City is needed');
 expect(!isLosLayout(['Dealer', 'City', 'Store', 'EMI Schemes', 'LOS Dealer Name', 'LOS Store Name', 'LOS Store ID', 'SID', 'Secret', 'Active', 'Show in Journey']), 'the older layout is not taken for it');
 expect(!('Dealer_id' in pickLosColumns(losRows({ id: 1, name: 'A' }))[0]), 'Dealer_id is left out');
 let g = groupLosRows([...losRows({ id: 1, name: 'A', sid: 'S1' }), ...losRows({ id: 1, name: 'A', sid: 'S1' })]);
@@ -39,12 +41,19 @@ const reason = (rows: Record<string, unknown>[]) => groupLosRows(rows).held.map(
 expect(/different values for Secret/.test(reason([...losRows({ id: 1, name: 'A', secret: 'x' }), ...losRows({ id: 1, name: 'A', secret: 'y' })])), 'two secrets for one store held back');
 expect(/different values for City/.test(reason([...losRows({ id: 1, name: 'A', city: 'Pune' }), ...losRows({ id: 1, name: 'A', city: 'Mumbai' })])), 'two cities for one store held back');
 expect(reason([...losRows({ id: 1, name: 'A', city: 'Chennai' }), ...losRows({ id: 1, name: 'A', city: 'chennai' })]) === '', 'Chennai and chennai are one city');
-expect(/6\/1@4% has two IDs: 5 and 7/.test(reason(losRows({ id: 1, name: 'A', schemes: [[5, '6/1@4%'], [7, '6/1@4%']] }))), 'one EMI name with two IDs held back', reason(losRows({ id: 1, name: 'A', schemes: [[5, '6/1@4%'], [7, '6/1@4%']] })));
-expect(/Scheme_ID 5 has two names/.test(reason(losRows({ id: 1, name: 'A', schemes: [[5, '6/1@4%'], [5, '6/1@5%']] }))), 'one Scheme_ID with two names held back');
+g = groupLosRows(losRows({ id: 1, name: 'A', schemes: [[48, '6/1@5.5%'], [966, '6/1@5.5%'], [7, '12/1@3%'], [12, '12/1@3%'], [9, '12/1@3%']] }));
+eq_([g.held.length, g.stores[0].schemes.map(s => `${s.label}=${s.schemeId}`), g.stores[0].schemeNotes],
+  [0, ['6/1@5.5%=966', '12/1@3%=12'], ['6/1@5.5% sends scheme ID 966, not 48', '12/1@3% sends scheme ID 12, not 7, 9']], 'one EMI name with several IDs: the highest ID is sent');
+g = groupLosRows(losRows({ id: 1, name: 'A', schemes: [[992, '6/1@8.50%'], [992, '6/1@8.5%'], [5, '9/1@6.0%'], [6, '9/1@6%']] }));
+eq_([g.held.length, g.stores[0].schemes.map(s => `${s.label}=${s.schemeId}`), g.stores[0].schemeNotes], [0, ['6/1@8.5%=992', '9/1@6%=6'], ['9/1@6% sends scheme ID 6, not 5']], '8.50% and 8.5% are one scheme');
+g = groupLosRows(losRows({ id: 1, name: 'A', schemes: [[203, '3/0%FLDG10%'], [203, '3/0%@3.5%'], [204, '12/0%FLDG10%']] }));
+eq_([g.held.length, g.stores[0].schemes.map(s => `${s.label}=${s.schemeId}`), g.stores[0].schemeNotes],
+  [0, ['3/0%@3.5%=203', '12/0%FLDG10%=204'], ['Scheme ID 203 is shown as 3/0%@3.5%, not 3/0%FLDG10%']], 'one ID with an FLDG name and another: the other is shown');
+expect(/scheme_id 5 has two names/.test(reason(losRows({ id: 1, name: 'A', schemes: [[5, '6/1@4%'], [5, '6/1@5%']] }))), 'one scheme_id with two real names held back');
 g = groupLosRows([...losRows({ id: 1, name: 'A', sid: 'S1' }), ...losRows({ id: 2, name: 'B', sid: 'S1' }), ...losRows({ id: 3, name: 'C', sid: 'S3' })]);
-expect(g.stores.length === 1 && g.held.length === 2 && /SID S1 is also on Store_Id/.test(g.held[0].reason), 'one SID on two stores: both held back', g.held);
-expect(/Store_Id is missing/.test(reason(losRows({ id: '', name: 'A' }))), 'Store_Id is required');
-expect(/EMI_Scheme is missing/.test(reason(losRows({ id: 1, name: 'A', schemes: [[5, '']] }))), 'a scheme ID without a name held back');
+expect(g.stores.length === 1 && g.held.length === 2 && /SID S1 is also on Store_id/.test(g.held[0].reason), 'one SID on two stores: both held back', g.held);
+expect(/Store_id is missing/.test(reason(losRows({ id: '', name: 'A' }))), 'Store_id is required');
+expect(/Scheme_Name is missing/.test(reason(losRows({ id: 1, name: 'A', schemes: [[5, '']] }))), 'a scheme ID without a name held back');
 g = groupLosRows(losRows({ id: '1,037', name: 'A', sid: 'NULL', secret: 'null', schemes: [['1,044', '3/0@10%'], [5, '24/1@3%'], [9, '6/1@4%']] }));
 expect(g.stores[0].storeId === 1037 && g.stores[0].sid === '' && g.stores[0].secret === '', 'NULL is blank, 1,037 is 1037', g.stores[0]);
 eq_(g.stores[0].schemes.map(s => `${s.label}=${s.schemeId}`), ['3/0@10%=1044', '6/1@4%=9', '24/1@3%=5'], 'schemes kept as in the sheet, shortest first');
@@ -59,8 +68,8 @@ const name = (s: string, d: string[], c: string) => suggestStoreName(s, d, c);
 eq_([
   name('Homelane-Whitefield - Bengaluru', ['Homelane', HV], 'Bengaluru'), name('Cloudnine -BENGALURU-NAGARABHAVI-Bengaluru', ['Cloudnine'], 'Bengaluru'), name('Vijayawada-Decorpot', ['Decorpot'], 'Vijayawada'),
   name('Cloudnine JayanagarBengaluru', ['Cloudnine'], 'Bengaluru'), name('Cloudnine East Delhi', ['Cloudnine'], 'Delhi'), name('Pune Baner-Pune', ['Cloudnine'], 'Pune'), name('Cloudnine Chandigarh', ['Cloudnine'], 'Chandigarh'),
-  name('Design Cafe 1', ['Design Cafe'], 'Online'), name('HSR-Bangalore', ['Onya diamonds'], 'Bengaluru'), name('CORDLIFE SCIENCES INDIA PRIVATE LIMITED', ['Cordlife', 'CORDLIFE SCIENCES INDIA PRIVATE LIMITED'], 'Online'), name('PGDM', ['Great Learning'], 'Online'),
-], ['Whitefield', 'Nagarabhavi', 'Vijayawada', 'Jayanagar', 'East Delhi', 'Baner', 'Chandigarh', 'Design Cafe 1', 'HSR', 'Cordlife', 'PGDM'], 'store names shortened: dealer and city dropped');
+  name('Design Cafe 1', ['Design Cafe'], 'Online'), name('HSR-Bangalore', ['Onya diamonds'], 'Bengaluru'), name('CORDLIFE SCIENCES INDIA PRIVATE LIMITED', ['Cordlife', 'CORDLIFE SCIENCES INDIA PRIVATE LIMITED'], 'Online'), name('PGDM', ['Great Learning'], 'Online'), name('CORDLIFE SCIENCES INDIA PRIVATE LIMITED', ['Cordlife', 'CORDLIFE'], 'Mumbai'),
+], ['Whitefield', 'Nagarabhavi', 'Vijayawada', 'Jayanagar', 'East Delhi', 'Baner', 'Chandigarh', 'Design Cafe 1', 'HSR', 'Cordlife', 'PGDM', 'Cordlife'], 'store names shortened: dealer and city dropped');
 eq_([suggestCity('Homelane-HSR - Bengaluru', []), suggestCity('Banjara Hills-Hyd-Decorpot', []), suggestCity('Cloudnine JayanagarBengaluru', []), suggestCity('GL - IIT B', []), suggestCity('Onya Jayanagar', [], ['Jayanagar']), suggestCity('X-Bangalore', [], ['Bengaluru']), suggestCity('IIM Calcutta Senior Management Programme_24', [])],
   ['Bengaluru', 'Hyderabad', 'Bengaluru', '', '', 'Bengaluru', ''], 'cities suggested from store names, never an area or a course');
 expect(titleCase('IIT ROAD') === 'IIT Road', 'acronyms kept');
@@ -181,11 +190,11 @@ async function main() {
   eq_([p.stores[0].action, p.stores[0].city, p.stores[0].schemes.length], ['unchanged', 'Bengaluru', 2], 'blank cells keep what is saved');
 
   const back = (await svc.listRows(acct.id)).flatMap(r => {
-    const s = { Dealer_name: r.losDealerName, City: r.city, Store_Id: r.losStoreId ?? '', SID: r.sid, Store_Name: r.losStoreName, Secret: '' };
-    return r.emiSchemes.length ? r.emiSchemes.slice().reverse().map(e => ({ ...s, Scheme_ID: e.schemeId, EMI_Scheme: e.label })) : [{ ...s, Scheme_ID: '', EMI_Scheme: '' }];
+    const s = { Dealer_Name: r.losDealerName, City: r.city, Store_id: r.losStoreId ?? '', SID: r.sid, Store_Name: r.losStoreName, Secret_id: '' };
+    return r.emiSchemes.length ? r.emiSchemes.slice().reverse().map(e => ({ ...s, scheme_id: e.schemeId, Scheme_Name: e.label })) : [{ ...s, scheme_id: '', Scheme_Name: '' }];
   });
   p = await los.previewLosImport(acct.id, back, {});
-  eq_([p.counts.add, p.counts.update, p.held.map(h => h.reason)], [0, 0, ['Store_Id is missing']], 'an export uploaded again changes nothing, in any order');
+  eq_([p.counts.add, p.counts.update, p.held.map(h => h.reason)], [0, 0, ['Store_id is missing']], 'an export uploaded again changes nothing, in any order');
 
   // ── Undo ───────────────────────────────────────────────────────────────────
   const last = (await los.lastLosImport(acct.id))!;

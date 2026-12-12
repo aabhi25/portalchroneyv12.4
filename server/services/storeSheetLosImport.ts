@@ -262,7 +262,7 @@ function planFrom(existing: CrmStoreCredential[], rawRows: Record<string, unknow
       view: {
         key: s.key, rowNumber: s.rowNumber, losDealer: s.losDealer, losStore: s.losStore, dealer: dealerShown, city, store,
         nameIsNew: !nameFixed, tooLong: waLength(store) > SHORT_NAME_LIMIT, action: !row ? "add" : fields.length ? "update" : "unchanged", fields,
-        schemes, schemesKept, wasInJourney: was, inJourney: inJourney && (!row || row.isActive), missing, leftOff,
+        schemes, schemeNotes: schemes === s.schemes ? s.schemeNotes : [], schemesKept, wasInJourney: was, inJourney: inJourney && (!row || row.isActive), missing, leftOff,
         citySuggestion, cityNote: alias ? `Other stores use “${alias}”` : "",
       },
     });

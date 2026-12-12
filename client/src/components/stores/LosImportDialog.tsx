@@ -123,6 +123,7 @@ export function LosImportDialog({ file, api, onClose, onSaved }: { file: LosImpo
   const newWithoutCity = noCity.filter(s => s.isNew).length;
   const suggestedCities = noCity.filter(s => s.suggestion);
   const schemeDealers = data?.dealers.filter(d => d.schemeChanges.length) ?? [];
+  const schemePicked = data?.stores.filter(s => s.schemeNotes.length) ?? [];
   const undecided = data?.unlinked.filter(u => !u.chosen) ?? [];
   const tooLong = data?.stores.filter(s => s.nameIsNew && s.tooLong) ?? [];
   const visible = (s: LosPreviewStore) =>
@@ -167,6 +168,12 @@ export function LosImportDialog({ file, api, onClose, onSaved }: { file: LosImpo
             )}
             {data.blockers.map(b => <Note key={b}>{b}</Note>)}
             {error && <Note>{error}</Note>}
+            {schemePicked.length > 0 && (
+              <Note tone="slate">
+                {plural(schemePicked.length, "store")} ({Array.from(new Set(schemePicked.map(s => s.dealer))).join(", ")}) {schemePicked.length === 1 ? "has" : "have"} an EMI scheme under more than one scheme ID or name in the file.
+                The highest scheme ID is sent to the LOS, and a name without “FLDG” is shown to customers. Each choice is shown under EMI schemes in Stores.
+              </Note>
+            )}
             {(data.repeatedRows > 0 || data.inactiveStores.length > 0) && (
               <Note tone="slate">
                 {data.repeatedRows > 0 && <>{plural(data.repeatedRows, "repeated row")} counted once. </>}
@@ -297,7 +304,10 @@ export function LosImportDialog({ file, api, onClose, onSaved }: { file: LosImpo
                         {s.store !== s.losStore && <p className="text-xs text-muted-foreground mt-0.5">{s.losStore}</p>}
                         {s.nameIsNew && s.tooLong && <p className="text-xs text-amber-700">Cut on WhatsApp, with the full name underneath</p>}
                       </td>
-                      <td className="p-2 text-xs">{s.schemes.length ? s.schemes.map(x => x.label).join(", ") : <span className="text-amber-700">None</span>}</td>
+                      <td className="p-2 text-xs">
+                        {s.schemes.length ? s.schemes.map(x => x.label).join(", ") : <span className="text-amber-700">None</span>}
+                        {s.schemeNotes.map(n => <p key={n} className="text-amber-700 mt-0.5">{n}</p>)}
+                      </td>
                       <td className="p-2 text-xs">{s.action === "add" ? <span className="text-green-700 font-medium">New</span> : s.fields.length ? s.fields.join(", ") : <span className="text-muted-foreground">No change</span>}</td>
                       <td className="p-2 text-xs">
                         {s.wasInJourney ? "On"
