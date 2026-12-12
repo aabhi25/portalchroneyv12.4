@@ -1,3 +1,4 @@
+import { adminLosReason } from '@shared/losReplies';
 const TOKEN_RE = /^CRM_SYNC_ERROR\[(\w+)\]:\s*(.+)$/s;
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -10,6 +11,10 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 export function formatCrmSyncError(raw: string | null | undefined): string {
   if (!raw) return 'Sync failed — unknown reason';
+
+  // LOS replies we recognise: plain reason + what to do (shared with the staff WhatsApp message).
+  const plain = adminLosReason(raw);
+  if (plain) return plain;
 
   const match = raw.match(TOKEN_RE);
   if (match) {

@@ -3558,6 +3558,8 @@ export const whatsappLeads = pgTable("whatsapp_leads", {
   customCrmSyncError: text("custom_crm_sync_error"),
   customCrmSyncPayload: jsonb("custom_crm_sync_payload"),
   customCrmSyncedAt: timestamp("custom_crm_synced_at"),
+  // Last LOS outcome told to the staff member in WhatsApp ({ key, kind, at }): each outcome is told once.
+  losStaffNotice: jsonb("los_staff_notice"),
   // Verification engine (Task #5 — configurable verification engine POC)
   verificationResults: jsonb("verification_results"), // Last verification run result (see VerificationResult shape)
   verificationRunAt: timestamp("verification_run_at"), // When verification was last run on this lead
@@ -5159,6 +5161,9 @@ export const customCrmSettings = pgTable("custom_crm_settings", {
   authKey: text("auth_key"),
   authHeaderName: text("auth_header_name"),
   autoSyncEnabled: boolean("auto_sync_enabled").notNull().default(false),
+  // WhatsApp leads: tell the staff member who shared the lead what the LOS said (in the same chat).
+  notifyStaffRejected: boolean("notify_staff_rejected").notNull().default(false),
+  notifyStaffAccepted: boolean("notify_staff_accepted").notNull().default(false),
   callbackUrl: text("callback_url"),
   relayUrl: text("relay_url"),
   createdAt: timestamp("created_at").notNull().defaultNow(),

@@ -1645,6 +1645,30 @@ export async function syncWhatsappLeadToCustomCrm(
   leadId: string,
   options: WhatsappLeadSyncOptions = {}
 ): Promise<WhatsappLeadSyncResult> {
+  const result = await syncWhatsappLeadCore(leadId, options);
+  // Tell the staff member who shared the lead what the LOS said (if the account turned it on).
+  if (!options.documentsOnly && !result.skipped) {
+    try {
+      const { notifyStaffOfLosOutcome } = await import('./losStaffNotice');
+      await notifyStaffOfLosOutcome(leadId, result);
+    } catch (err: any) {
+      console.error(`[CRM LeadSync] Staff notice for ${leadId} failed:`, err?.message || err);
+    }
+  }
+  return result;
+}
+
+/** A lead with no customer details at all (e.g. staff tapped "No" to "share a lead?"): never sent. */
+export function leadHasNoCustomerDetails(lead: { customerName?: string | null; customerPhone?: string | null; customerEmail?: string | null; extractedData?: unknown }): boolean {
+  if (lead.customerName?.trim() || lead.customerPhone?.trim() || lead.customerEmail?.trim()) return false;
+  const data = (lead.extractedData as Record<string, unknown>) || {};
+  return !Object.entries(data).some(([k, v]) => !k.startsWith('_') && v !== null && v !== undefined && String(v).trim() !== '');
+}
+
+async function syncWhatsappLeadCore(
+  leadId: string,
+  options: WhatsappLeadSyncOptions
+): Promise<WhatsappLeadSyncResult> {
   const source = options.source || 'unknown';
   const force = !!options.force;
   const tag = `[CRM LeadSync:${source}]`;
@@ -1657,6 +1681,9 @@ export async function syncWhatsappLeadToCustomCrm(
   const { isMaskedValue, HIDDEN_CONTACTS_MESSAGE } = await import('@shared/contactMasking');
   if (isMaskedValue(lead.senderPhone)) {
     return { success: false, skipped: 'not_eligible', status: lead.customCrmSyncStatus ?? null, message: HIDDEN_CONTACTS_MESSAGE };
+  }
+  if (!options.documentsOnly && leadHasNoCustomerDetails(lead)) {
+    return { success: false, skipped: 'not_eligible', status: lead.customCrmSyncStatus ?? null, message: 'This lead has no customer details, so there is nothing to send to the CRM' };
   }
 
   let settings = options.settings;

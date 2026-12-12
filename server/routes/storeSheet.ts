@@ -32,10 +32,25 @@ function handle(fn: (req: Request, res: Response, businessAccountId: string) => 
   };
 }
 
-router.get("/api/store-sheet", handle(async (req, _res, id) => ({
-  ...(await sheet.getSheetState(id, canRevealSecrets(req))),
-  lastLosImport: await los.lastLosImport(id),
-})));
+router.get("/api/store-sheet", handle(async (req, _res, id) => {
+  const { storeLosProblems } = await import("../services/losStaffNotice");
+  return {
+    ...(await sheet.getSheetState(id, canRevealSecrets(req))),
+    lastLosImport: await los.lastLosImport(id),
+    losProblems: await storeLosProblems(id),
+  };
+}));
+
+// After fixing a store's SID/secret: send the leads the LOS refused for it again.
+router.post("/api/store-sheet/rows/:rowId/resend-los", handle(async (req, _res, id) => {
+  const { resendStoreLeads } = await import("../services/losStaffNotice");
+  const result = await resendStoreLeads(id, req.params.rowId);
+  await recordAuditEventSafely(req, {
+    action: "store_sheet.resend_los", resourceType: "crm_store_credential", resourceId: req.params.rowId,
+    outcome: "success", businessAccountId: id, metadata: { tried: result.tried, accepted: result.accepted },
+  });
+  return result;
+}));
 
 router.post("/api/store-sheet/rows", handle((req, _res, id) => sheet.createRow(id, req.body || {})));
 

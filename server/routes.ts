@@ -19487,6 +19487,8 @@ Important:
         authKey: null,
         authHeaderName: existing.authHeaderName || "",
         autoSyncEnabled: existing.autoSyncEnabled,
+        notifyStaffRejected: existing.notifyStaffRejected,
+        notifyStaffAccepted: existing.notifyStaffAccepted,
         callbackUrl: existing.callbackUrl || "",
         relayUrl: existing.relayUrl || "",
         hasCredentials: !!existing.authKey,
@@ -19494,6 +19496,24 @@ Important:
     } catch (error: any) {
       console.error("[Custom CRM] Get settings error:", error);
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // WhatsApp leads: tell the staff member in the chat what the LOS said (only these two switches).
+  app.post("/api/custom-crm/staff-notices", requireAuth, requireBusinessAccount, requireIntegrationAdmin, async (req, res) => {
+    try {
+      const businessAccountId = req.user!.businessAccountId!;
+      const patch: { notifyStaffRejected?: boolean; notifyStaffAccepted?: boolean; updatedAt: Date } = { updatedAt: new Date() };
+      if (typeof req.body?.rejected === "boolean") patch.notifyStaffRejected = req.body.rejected;
+      if (typeof req.body?.accepted === "boolean") patch.notifyStaffAccepted = req.body.accepted;
+      const updated = await db.update(customCrmSettings).set(patch)
+        .where(eq(customCrmSettings.businessAccountId, businessAccountId))
+        .returning({ rejected: customCrmSettings.notifyStaffRejected, accepted: customCrmSettings.notifyStaffAccepted });
+      if (updated.length === 0) return res.status(400).json({ error: "Set up the CRM connection first" });
+      res.json(updated[0]);
+    } catch (error: any) {
+      console.error("[Custom CRM] Staff notice settings error:", error);
+      res.status(500).json({ error: "Could not save — please try again" });
     }
   });
 

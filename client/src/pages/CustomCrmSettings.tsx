@@ -91,6 +91,8 @@ export default function CustomCrmSettings({ embedded = false }: { embedded?: boo
   const [authKey, setAuthKey] = useState('');
   const [authHeaderName, setAuthHeaderName] = useState('');
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
+  const [notifyStaffRejected, setNotifyStaffRejected] = useState(false);
+  const [notifyStaffAccepted, setNotifyStaffAccepted] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState('');
   const [relayUrl, setRelayUrl] = useState('');
   const [relayTesting, setRelayTesting] = useState(false);
@@ -153,6 +155,8 @@ export default function CustomCrmSettings({ embedded = false }: { embedded?: boo
         setAuthType(data.authType || 'none');
         setAuthHeaderName(data.authHeaderName || '');
         setAutoSyncEnabled(data.autoSyncEnabled || false);
+        setNotifyStaffRejected(!!data.notifyStaffRejected);
+        setNotifyStaffAccepted(!!data.notifyStaffAccepted);
         setCallbackUrl(data.callbackUrl || '');
         setRelayUrl(data.relayUrl || '');
         setEnabled(data.enabled || false);
@@ -327,6 +331,25 @@ export default function CustomCrmSettings({ embedded = false }: { embedded?: boo
       toast({ title: val ? 'Auto-sync enabled' : 'Auto-sync disabled' });
     } catch {
       toast({ title: 'Error', description: 'Failed to update auto-sync', variant: 'destructive' });
+    }
+  };
+
+  const saveStaffNotice = async (patch: { rejected?: boolean; accepted?: boolean }) => {
+    if (patch.rejected !== undefined) setNotifyStaffRejected(patch.rejected);
+    if (patch.accepted !== undefined) setNotifyStaffAccepted(patch.accepted);
+    try {
+      const res = await fetch('/api/custom-crm/staff-notices', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || 'Failed');
+      const saved = await res.json();
+      setNotifyStaffRejected(!!saved.rejected);
+      setNotifyStaffAccepted(!!saved.accepted);
+      toast({ title: 'Saved' });
+    } catch (e: any) {
+      if (patch.rejected !== undefined) setNotifyStaffRejected(!patch.rejected);
+      if (patch.accepted !== undefined) setNotifyStaffAccepted(!patch.accepted);
+      toast({ title: 'Error', description: e?.message || 'Failed to save', variant: 'destructive' });
     }
   };
 
@@ -1088,6 +1111,30 @@ export default function CustomCrmSettings({ embedded = false }: { embedded?: boo
               {!apiBaseUrl && (
                 <Alert><AlertDescription>Configure your API connection in Connection Settings before enabling auto-sync.</AlertDescription></Alert>
               )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Tell staff in WhatsApp</CardTitle>
+              <CardDescription>
+                After a WhatsApp lead is sent, the person who shared it gets a message in the same chat. Sent only within WhatsApp's 24-hour window; each result is told once.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex items-center justify-between p-4 rounded-lg border bg-muted/30 gap-4">
+                <div>
+                  <p className="font-medium">When the LOS doesn't accept a lead</p>
+                  <p className="text-sm text-muted-foreground">"❌ Your LOS didn't accept the lead for Rahul S. (…3210). Reason: … What to do: …"</p>
+                </div>
+                <Switch checked={notifyStaffRejected} onCheckedChange={(v) => saveStaffNotice({ rejected: v })} data-testid="switch-notify-staff-rejected" />
+              </div>
+              <div className="flex items-center justify-between p-4 rounded-lg border bg-muted/30 gap-4">
+                <div>
+                  <p className="font-medium">Also when it's accepted</p>
+                  <p className="text-sm text-muted-foreground">"✅ Your LOS accepted the lead for Rahul S. (…3210). Application 12345."</p>
+                </div>
+                <Switch checked={notifyStaffAccepted} onCheckedChange={(v) => saveStaffNotice({ accepted: v })} data-testid="switch-notify-staff-accepted" />
+              </div>
             </CardContent>
           </Card>
         </div>

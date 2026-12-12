@@ -55,6 +55,18 @@ interface SheetResponse {
   canRevealSecrets: boolean;
   /** Newest upload in the LOS layout that can be undone. */
   lastLosImport: LosLastImport | null;
+  /** Stores whose SID/secret or EMI scheme the LOS refused (last 90 days). */
+  losProblems?: StoreLosProblem[];
+}
+
+interface StoreLosProblem {
+  storeId: string;
+  dealer: string;
+  store: string;
+  code: "store_login" | "invalid_scheme";
+  scheme: string | null;
+  leads: number;
+  lastAt: string;
 }
 
 async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -714,6 +726,16 @@ export default function StoreSheet() {
     onError: showError,
   });
 
+  const resendLos = useMutation({
+    mutationFn: (storeId: string) => api<{ tried: number; accepted: number; failed: number }>("POST", `/api/store-sheet/rows/${storeId}/resend-los`),
+    onSuccess: r => toast({
+      title: r.tried === 0 ? "Nothing to send" : r.failed === 0 ? "Your LOS accepted them" : "Sent again",
+      description: r.tried === 0 ? undefined : `${r.accepted} of ${r.tried} accepted${r.failed ? `, ${r.failed} still not accepted (see the leads for why)` : ""}. Staff are told in WhatsApp if that's switched on.`,
+    }),
+    onError: showError,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+
   const undoImport = useMutation({
     mutationFn: (id: string) => api<{ restored: number; removed: number; switchedOff: number; leftEdited: number }>("POST", `/api/store-sheet/los-import/${id}/undo`),
     onSuccess: r => toast({
@@ -910,6 +932,30 @@ export default function StoreSheet() {
               <Button variant="outline" size="sm" disabled={undoImport.isPending} onClick={() => askUndo(data.lastLosImport!)}>
                 {undoImport.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Undo2 className="h-4 w-4 mr-1" />} Undo upload
               </Button>
+            </div>
+          )}
+
+          {(data.losProblems?.length ?? 0) > 0 && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="store-los-problems">
+              <p className="font-medium">Your LOS refused leads for {data.losProblems!.length === 1 ? "1 store" : `${data.losProblems!.length} stores`}</p>
+              <ul className="mt-1 space-y-1.5">
+                {data.losProblems!.map(p => (
+                  <li key={`${p.storeId}-${p.code}-${p.scheme ?? ""}`} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <strong>{p.store}</strong> ({p.dealer}):{" "}
+                      {p.code === "store_login"
+                        ? "its SID or secret wasn't accepted. Fix them in this store's row, then send the leads again."
+                        : `scheme ${p.scheme ?? "?"} was rejected as not active. Check this scheme ID with your LOS team.`}
+                      <span className="text-red-700/80"> · {p.leads} {p.leads === 1 ? "lead" : "leads"}, last {new Date(p.lastAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>
+                    </span>
+                    {p.code === "store_login" && (
+                      <Button size="sm" variant="outline" disabled={resendLos.isPending} onClick={() => resendLos.mutate(p.storeId)}>
+                        {resendLos.isPending && resendLos.variables === p.storeId ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null} Send again
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
