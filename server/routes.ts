@@ -178,8 +178,17 @@ import { friendlyTryOnError, generateOpenAiTryOn, tryOnPromptFor } from "./servi
 import { runWithContext } from "./lib/requestContext";
 import { trackTimer, onShutdown } from "./lib/lifecycle";
 import { publicWidgetSettingsCache } from "./lib/publicWidgetSettingsCache";
+import { imageExtensionFromBytes, isSafeFolderName, readUploadedImage } from "./lib/uploadedImages";
 
 const execAsync = promisify(exec);
+
+/** Answers Meta's webhook check: the challenge back as plain text, only if it looks like one. */
+function sendMetaChallenge(res: ExpressResponse, challenge: unknown) {
+  if (typeof challenge !== "string" || !/^[A-Za-z0-9_.-]{1,256}$/.test(challenge)) {
+    return res.sendStatus(403);
+  }
+  return res.status(200).type("text/plain").set("X-Content-Type-Options", "nosniff").send(challenge);
+}
 
 // Track active embedding processing jobs per business account
 interface ProcessingJob {
@@ -5202,11 +5211,16 @@ Return JSON:
               console.error('[K12 Image Upload] R2 upload failed:', uploadResult.error);
             }
           } else if (!imageUrl) {
+            // Saved on this server: images only (by their bytes), account id must be a plain id.
+            const ext = imageExtensionFromBytes(req.file.buffer);
+            if (!ext || !isSafeFolderName(businessAccountId)) {
+              return res.status(400).json({ error: "Please upload a JPG, PNG, GIF or WebP image" });
+            }
             const correctDir = path.join(chatImagesDir, businessAccountId);
             if (!fs.existsSync(correctDir)) {
               fs.mkdirSync(correctDir, { recursive: true });
             }
-            const uniqueName = `${Date.now()}-${randomUUID()}${path.extname(req.file.originalname)}`;
+            const uniqueName = `${Date.now()}-${randomUUID()}${ext}`;
             fs.writeFileSync(path.join(correctDir, uniqueName), req.file.buffer);
             imageUrl = `/uploads/business-photos/${businessAccountId}/${uniqueName}`;
           }
@@ -5284,7 +5298,11 @@ Return JSON:
           return res.status(500).json({ error: "Failed to upload image" });
         }
       } else {
-        // Fallback to local storage
+        // Fallback to local storage: images only (by their bytes), account id must be a plain id.
+        const ext = imageExtensionFromBytes(req.file.buffer);
+        if (!ext || !isSafeFolderName(businessAccountId)) {
+          return res.status(400).json({ error: "Please upload a JPG, PNG, GIF or WebP image" });
+        }
         const correctDir = path.join(chatImagesDir, businessAccountId);
         
         if (!fs.existsSync(correctDir)) {
@@ -5292,7 +5310,7 @@ Return JSON:
         }
         
         const timestamp = Date.now();
-        const uniqueName = `${timestamp}-${randomUUID()}${path.extname(req.file.originalname)}`;
+        const uniqueName = `${timestamp}-${randomUUID()}${ext}`;
         const correctPath = path.join(correctDir, uniqueName);
         
         fs.writeFileSync(correctPath, req.file.buffer);
@@ -5365,17 +5383,13 @@ Return JSON:
           return res.status(404).json({ error: "Image file not found" });
         }
       } else {
-        const imagePath = path.join(process.cwd(), imageUrl.replace(/^\//, ''));
-        if (!fs.existsSync(imagePath)) {
+        // Only image files inside the uploads folder (never ../, /dev/…, .env).
+        const local = readUploadedImage(imageUrl);
+        if (!local) {
           return res.status(404).json({ error: "Image file not found" });
         }
-        imageBuffer = fs.readFileSync(imagePath);
-        const ext = path.extname(imagePath).toLowerCase();
-        const mimeTypes: Record<string, string> = {
-          '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-          '.gif': 'image/gif', '.webp': 'image/webp'
-        };
-        mimeType = mimeTypes[ext] || 'image/jpeg';
+        imageBuffer = local.buffer;
+        mimeType = local.mimeType;
       }
 
       const base64Image = imageBuffer.toString('base64');
@@ -6201,13 +6215,18 @@ If you cannot determine the category or the image doesn't match any category, re
           throw new Error('R2 upload failed');
         })();
       } else {
-        // Fallback to local storage (blocking since it's fast)
+        // Fallback to local storage (blocking since it's fast): images only (by their bytes),
+        // account id must be a plain id.
+        const ext = imageExtensionFromBytes(req.file.buffer);
+        if (!ext || !isSafeFolderName(businessAccountId)) {
+          throw new Error("Please upload a JPG, PNG, GIF or WebP image");
+        }
         const correctDir = path.join(process.cwd(), "uploads", "business-photos", businessAccountId);
         if (!fs.existsSync(correctDir)) {
           fs.mkdirSync(correctDir, { recursive: true });
         }
         const timestamp = Date.now();
-        const uniqueName = `${timestamp}-${randomUUID()}${path.extname(req.file.originalname)}`;
+        const uniqueName = `${timestamp}-${randomUUID()}${ext}`;
         const correctPath = path.join(correctDir, uniqueName);
         fs.writeFileSync(correctPath, req.file.buffer);
         const localUrl = `/uploads/business-photos/${businessAccountId}/${uniqueName}`;
@@ -6634,13 +6653,14 @@ If you cannot determine the category or the image doesn't match any category, re
         imageBuffer = Buffer.from(await response.arrayBuffer());
         mimeType = response.headers.get('content-type') || 'image/jpeg';
       } else {
-        const imagePath = path.join(process.cwd(), imgUrl.replace(/^\//, ''));
-        if (!fs.existsSync(imagePath)) {
+        // Only image files inside the uploads folder (never ../, /dev/…, .env).
+        const local = readUploadedImage(imgUrl);
+        if (!local) {
           sendEvent('error', { message: 'Image file not found' });
           return res.end();
         }
-        imageBuffer = fs.readFileSync(imagePath);
-        mimeType = 'image/jpeg';
+        imageBuffer = local.buffer;
+        mimeType = local.mimeType;
       }
 
       const base64Image = imageBuffer.toString('base64');
@@ -6789,17 +6809,12 @@ If you cannot determine the category or the image doesn't match any category, re
           fetchUrl = `${protocol}://${domain}${fetchUrl}`;
           console.log('[Chat Visual Search] Mapped relative URL to absolute:', fetchUrl);
         } else {
-          // In production, use local file system (only uploads dir)
-          const imagePath = path.join(process.cwd(), 'uploads', fetchUrl.replace(/^\/uploads\//, ''));
-          // Verify resolved path is still within uploads
-          const uploadsDir = path.join(process.cwd(), 'uploads');
-          if (!imagePath.startsWith(uploadsDir)) {
-            return res.status(400).json({ error: 'Invalid image path' });
-          }
-          if (!fs.existsSync(imagePath)) {
+          // In production, use local file system (only image files inside the uploads folder)
+          const local = readUploadedImage(fetchUrl);
+          if (!local) {
             return res.status(404).json({ error: "Image file not found" });
           }
-          imageBuffer = fs.readFileSync(imagePath);
+          imageBuffer = local.buffer;
         }
       }
 
@@ -21827,8 +21842,13 @@ Return ONLY a JSON object with this exact structure (use -1 for columns not foun
         return res.status(400).json({ error: "No image file provided" });
       }
 
-      const businessAccountId = link.businessAccountId;
-      const fileName = `public-chat-${Date.now()}-${randomUUID()}.${req.file.mimetype.split('/')[1]}`;
+      // Images only, judged by the file's own bytes: the type the browser claims can't be trusted
+      // (an .html "image" would be served as a web page on the portal's address).
+      const ext = imageExtensionFromBytes(req.file.buffer);
+      if (!ext) {
+        return res.status(400).json({ error: "Please upload a JPG, PNG, GIF or WebP image" });
+      }
+      const fileName = `public-chat-${Date.now()}-${randomUUID()}${ext}`;
       const uploadPath = path.join(__dirname, '../uploads/chat-images', fileName);
       
       // Ensure directory exists
@@ -22084,9 +22104,9 @@ Return ONLY a JSON object with this exact structure (use -1 for columns not foun
         }
       }
       // TODO: Implement password reset email functionality
-      // Password reset tokens are generated and stored, but email sending is not yet implemented
-      console.log(`[Password Reset] Token generated for ${user.username}: ${resetToken}`);
-      console.log(`[Password Reset] Reset link: ${process.env.APP_DOMAIN || process.env.REPLIT_DEV_DOMAIN || 'localhost:5000'}/reset-password?token=${resetToken}`);
+      // No email sender for this login yet, so nothing is sent. Never log the token or link:
+      // anyone who can read the logs could use it to take over the account.
+      console.log(`[Password Reset] Requested for user ${user.id}; no reset email sender for this login, so nothing was sent`);
 
       res.json({ 
         success: true, 
@@ -30226,6 +30246,39 @@ Be constructive and helpful. Return ONLY valid JSON.`;
   });
 
   // R2 Cloud Backup - Get backup statistics
+  // R2 Cloud Backup - 15-minute download link for one backup (replaces permanent public links)
+  app.get("/api/super-admin/backups/download-link", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const key = typeof req.query.key === "string" ? req.query.key : "";
+      const link = key ? await databaseBackupService.getDownloadLink(key) : null;
+      if (!link) return res.status(404).json({ error: "Backup not found" });
+      await recordAuditEventSafely(req, {
+        action: "backup.download_link",
+        outcome: "success",
+        actorUserId: req.user?.id,
+        actorUsername: req.user?.username,
+        actorRole: req.user?.role,
+        resourceType: "backup",
+        metadata: { key },
+      });
+      res.json(link);
+    } catch (error: any) {
+      console.error('[R2 Backup] Error creating download link:', error);
+      res.status(500).json({ error: "Failed to create download link" });
+    }
+  });
+
+  // R2 Cloud Backup - Move older backups out of the public bucket
+  app.post("/api/super-admin/backups/secure-old", requireAuth, requireRole("super_admin"), async (req, res) => {
+    try {
+      const result = await databaseBackupService.secureOldBackups();
+      res.json(result);
+    } catch (error: any) {
+      console.error('[R2 Backup] Error securing older backups:', error);
+      res.status(500).json({ error: "Failed to move older backups" });
+    }
+  });
+
   app.get("/api/super-admin/backups/stats", requireAuth, requireRole("super_admin"), async (req, res) => {
     try {
       const stats = await databaseBackupService.getBackupStats();
@@ -30399,10 +30452,12 @@ Be constructive and helpful. Return ONLY valid JSON.`;
 
       const originalName = req.file.originalname || "upload";
       const timestamp = Date.now();
-      const key = `database-backups/manual/${timestamp}-${originalName}`;
+      // Backup bucket (private when set up) and an unguessable name: this is a full database copy.
+      const safeName = path.basename(originalName).replace(/[^A-Za-z0-9._-]/g, "_");
+      const key = `database-backups/manual/${timestamp}-${randomUUID()}-${safeName}`;
       const contentType = req.file.mimetype || "application/octet-stream";
 
-      const result = await r2Storage.uploadWithExactKey(req.file.buffer, key, contentType);
+      const result = await r2Storage.uploadWithExactKey(req.file.buffer, key, contentType, r2Storage.getBackupBucketName());
 
       if (!result.success) {
         return res.status(500).json({ error: result.error || "Upload to R2 failed" });
@@ -31905,13 +31960,11 @@ Return ONLY a valid JSON object in this format:
               console.log("[MSG91 Webhook] Downloading image immediately to prevent URL expiry");
               let preDownloadedBuffer: Buffer | null = null;
               try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 15000);
-                const imgResponse = await fetch(url, { signal: controller.signal });
-                clearTimeout(timeoutId);
+                // Address comes from the webhook: public addresses only, every redirect checked.
+                const { safeFetch, readBodyCapped } = await import("./lib/safeFetch");
+                const imgResponse = await safeFetch(url, {}, { timeoutMs: 15_000 });
                 if (imgResponse.ok) {
-                  const arrayBuffer = await imgResponse.arrayBuffer();
-                  preDownloadedBuffer = Buffer.from(arrayBuffer);
+                  preDownloadedBuffer = await readBodyCapped(imgResponse, 25 * 1024 * 1024);
                   console.log(`[MSG91 Webhook] Image pre-downloaded: ${preDownloadedBuffer.length} bytes`);
                 } else {
                   console.log(`[MSG91 Webhook] Image pre-download failed: HTTP ${imgResponse.status}`);
@@ -34147,7 +34200,9 @@ Return ONLY a valid JSON object in this format:
         
         if (settings) {
           console.log("[Instagram Webhook] Verification successful");
-          return res.status(200).send(challenge);
+          // Plain text and Meta's own format only: echoing it as HTML would let a crafted
+          // link run a script on the portal's address.
+          return sendMetaChallenge(res, challenge);
         }
         
         console.warn("[Instagram Webhook] Verify token mismatch");
@@ -34824,7 +34879,9 @@ Return ONLY a valid JSON object in this format:
 
         if (settings) {
           console.log("[Facebook Webhook] Verification successful");
-          return res.status(200).send(challenge);
+          // Plain text and Meta's own format only: echoing it as HTML would let a crafted
+          // link run a script on the portal's address.
+          return sendMetaChallenge(res, challenge);
         }
 
         console.warn("[Facebook Webhook] Verify token mismatch");

@@ -1,5 +1,6 @@
 import { initLogCapture } from "./services/logCapture";
 import { installLogRedaction } from "./logRedaction";
+import { uploadsStaticHeaders } from "./lib/uploadedImages";
 initLogCapture();
 // After log capture, so Live Logs also only ever sees masked phones/emails.
 installLogRedaction();
@@ -92,7 +93,9 @@ app.use(compression({
 }));
 
 // Serve uploaded files (business photos for visual product search)
-app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+// Uploaded files: images, PDFs and media show in place; anything else (HTML, SVG, scripts) is a
+// download, so an uploaded page can never run on the portal's address.
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads'), { setHeaders: uploadsStaticHeaders }));
 
 // Serve public static files (widget scripts, avatars, etc.)
 app.use(express.static(path.join(process.cwd(), 'public')));
@@ -347,18 +350,19 @@ console.log(`[Boot] AI Chroney server starting — commit=${BUILD_COMMIT} booted
     serveStatic(app);
   }
 
-  // ALWAYS serve the app on the port specified in the environment variable PORT
-  // Other ports are firewalled. Default to 5000 if not specified.
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
+  // Serve the API and the client on PORT (default 5000).
+  // In production the app sits behind Caddy on the same machine, so it listens on 127.0.0.1
+  // only: reaching it directly would skip HTTPS and let callers fake their IP (X-Forwarded-For)
+  // to get round every per-visitor limit. LISTEN_HOST overrides this (e.g. 0.0.0.0).
   const port = parseInt(process.env.PORT || '5000', 10);
+  const host = process.env.LISTEN_HOST || (process.env.NODE_ENV === "production" ? "127.0.0.1" : "0.0.0.0");
   server.listen({
     port,
-    host: "0.0.0.0",
+    host,
     // SO_REUSEPORT isn't supported on macOS (listen fails with ENOTSUP); keep it on Linux.
     reusePort: process.platform !== "darwin",
   }, () => {
-    log(`serving on port ${port}`);
+    log(`serving on port ${port} (${host})`);
     if (backgroundJobsDisabled) return;
 
     // Start Shopify auto-sync scheduler

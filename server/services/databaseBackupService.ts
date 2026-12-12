@@ -5,6 +5,7 @@ import * as readline from "readline";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { randomBytes } from "crypto";
 import { r2Storage } from "./r2StorageService";
 import { backupJobManager, BackupJobStatus } from "./backupJobManager";
 import { storage } from "../storage";
@@ -29,7 +30,8 @@ interface BackupFile {
   size: number;
   lastModified: Date;
   type: "daily" | "weekly" | "monthly" | "manual";
-  url: string;
+  /** "public" = an older backup still in the public bucket (anyone with its address can download it). */
+  location: "private" | "public";
 }
 
 export interface VerificationResult {
@@ -185,7 +187,8 @@ class DatabaseBackupService {
   private getBackupFilename(type: "daily" | "weekly" | "monthly", date: Date): string {
     const dateStr = this.formatDate(date);
     const timeStr = this.formatTime(date);
-    return `${BACKUP_PREFIX}/${type}/backup_${dateStr}_${timeStr}.sql.gz`;
+    // The random part makes the name impossible to guess (the date and time alone could be).
+    return `${BACKUP_PREFIX}/${type}/backup_${dateStr}_${timeStr}_${randomBytes(12).toString('hex')}.sql.gz`;
   }
 
   private log(stage: string, message: string, data?: any): void {
@@ -319,7 +322,8 @@ class DatabaseBackupService {
           this.log('STREAM', `Streaming progress: ${mbUploaded} MB (part ${partNumber})`);
           onProgress?.('uploading', `Uploaded part ${partNumber} (${mbUploaded} MB total)...`, Math.min(95, 30 + partNumber * 5));
         },
-        abortSignal
+        abortSignal,
+        r2Storage.getBackupBucketName()
       ).then(async (uploadResult) => {
         const duration = Date.now() - startTime;
 
@@ -341,7 +345,7 @@ class DatabaseBackupService {
           const errorMsg = errorChunks.join('') || `pg_dump exited with code ${exitCode}`;
           this.logError('STREAM', 'pg_dump failed after upload completed, deleting uploaded backup');
           try {
-            await r2Storage.deleteFile(filename);
+            await r2Storage.deleteFile(filename, r2Storage.getBackupBucketName());
             this.log('STREAM', 'Deleted partial backup file');
           } catch (deleteError) {
             this.logError('STREAM', 'Failed to delete partial backup', deleteError);
@@ -471,12 +475,12 @@ class DatabaseBackupService {
       if (filename.endsWith('.sql.gz')) {
         const uploadedSizeMB = (streamingResult.totalBytes / 1024 / 1024).toFixed(2);
         this.log('VERIFY', `Verifying uploaded backup integrity (full gzip decompression test, ${uploadedSizeMB} MB)...`);
-        const verification = await r2Storage.verifyGzipIntegrity(filename);
+        const verification = await r2Storage.verifyGzipIntegrity(filename, r2Storage.getBackupBucketName());
         if (!verification.valid) {
           const errorMsg = `Backup uploaded but failed integrity check: ${verification.error}`;
           this.logError('VERIFY', errorMsg);
           this.log('VERIFY', 'Deleting corrupted backup from R2...');
-          await r2Storage.deleteFile(filename);
+          await r2Storage.deleteFile(filename, r2Storage.getBackupBucketName());
           const result = { success: false, error: errorMsg };
           if (jobId) backupJobManager.completeJob(jobId, result);
           await this.updateBackupJobFailed(correlationId, errorMsg, errorMsg);
@@ -485,12 +489,12 @@ class DatabaseBackupService {
         this.log('VERIFY', `Backup integrity verified — gzip stream (${uploadedSizeMB} MB) fully decompressed without errors`);
       } else if (filename.endsWith('.dump')) {
         this.log('VERIFY', 'Verifying uploaded backup integrity (PGDMP magic bytes check)...');
-        const verification = await r2Storage.verifyPgdmpHeader(filename);
+        const verification = await r2Storage.verifyPgdmpHeader(filename, r2Storage.getBackupBucketName());
         if (!verification.valid) {
           const errorMsg = `Backup uploaded but failed PGDMP integrity check: ${verification.error}`;
           this.logError('VERIFY', errorMsg);
           this.log('VERIFY', 'Deleting corrupted backup from R2...');
-          await r2Storage.deleteFile(filename);
+          await r2Storage.deleteFile(filename, r2Storage.getBackupBucketName());
           const result = { success: false, error: errorMsg };
           if (jobId) backupJobManager.completeJob(jobId, result);
           await this.updateBackupJobFailed(correlationId, errorMsg, errorMsg);
@@ -588,30 +592,78 @@ class DatabaseBackupService {
       return [];
     }
 
-    const result = await r2Storage.listFiles(BACKUP_PREFIX);
-    
-    if (!result.success || !result.files) {
-      this.logError('LIST', 'Failed to list backups from R2', result.error);
-      return [];
-    }
+    // New backups live in the private bucket; older ones may still sit in the public bucket.
+    const privateBucket = r2Storage.isPrivateBucketConfigured() ? r2Storage.getBackupBucketName() : null;
+    const sources: Array<{ bucket: string; location: BackupFile["location"] }> = [];
+    if (privateBucket) sources.push({ bucket: privateBucket, location: "private" });
+    sources.push({ bucket: r2Storage.getPublicBucketName(), location: "public" });
 
-    return result.files
-      .filter(f => f.key.endsWith(".sql.gz") || f.key.endsWith(".dump") || f.key.includes("/manual/"))
-      .map(f => {
+    const files: BackupFile[] = [];
+    for (const source of sources) {
+      const result = await r2Storage.listFiles(BACKUP_PREFIX, source.bucket);
+      if (!result.success || !result.files) {
+        this.logError('LIST', `Failed to list backups from R2 (${source.location} bucket)`, result.error);
+        continue;
+      }
+      for (const f of result.files) {
+        if (!(f.key.endsWith(".sql.gz") || f.key.endsWith(".dump") || f.key.includes("/manual/"))) continue;
         let type: "daily" | "weekly" | "monthly" | "manual" = "daily";
         if (f.key.includes("/manual/")) type = "manual";
         else if (f.key.includes("/weekly/")) type = "weekly";
         else if (f.key.includes("/monthly/")) type = "monthly";
-        
-        return {
-          key: f.key,
-          size: f.size,
-          lastModified: f.lastModified,
-          type,
-          url: r2Storage.getPublicUrl(f.key),
-        };
-      })
-      .sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime());
+        files.push({ key: f.key, size: f.size, lastModified: f.lastModified, type, location: source.location });
+      }
+    }
+    return files.sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime());
+  }
+
+  private bucketOf(backup: Pick<BackupFile, "location">): string {
+    return backup.location === "private" ? r2Storage.getBackupBucketName() : r2Storage.getPublicBucketName();
+  }
+
+  /** A 15-minute download link for one backup (super admins only; the route checks). */
+  async getDownloadLink(key: string): Promise<{ url: string; expiresInSeconds: number } | null> {
+    const backup = (await this.listBackups()).find(b => b.key === key);
+    if (!backup) return null;
+    const expiresInSeconds = 15 * 60;
+    return { url: r2Storage.presignDownloadUrl(this.bucketOf(backup), backup.key, expiresInSeconds), expiresInSeconds };
+  }
+
+  /**
+   * Takes older backups out of reach: each one in the public bucket is copied to the private
+   * bucket (or, with no private bucket, to an unguessable name), checked, then the original is
+   * deleted.
+   */
+  async secureOldBackups(): Promise<{ moved: number; failed: number; target: "private" | "public-renamed" }> {
+    const isConfigured = await r2Storage.ensureInitialized();
+    const target = r2Storage.isPrivateBucketConfigured() ? "private" : "public-renamed";
+    if (!isConfigured) return { moved: 0, failed: 0, target };
+    const publicBucket = r2Storage.getPublicBucketName();
+    const toBucket = r2Storage.getBackupBucketName();
+    let moved = 0;
+    let failed = 0;
+    for (const backup of (await this.listBackups()).filter(b => b.location === "public")) {
+      const fileName = backup.key.split("/").pop() || "backup";
+      const dot = fileName.indexOf(".");
+      const newKey = target === "private"
+        ? backup.key
+        : `${backup.key.slice(0, backup.key.length - fileName.length)}${dot > 0 ? fileName.slice(0, dot) : fileName}_${randomBytes(12).toString('hex')}${dot > 0 ? fileName.slice(dot) : ""}`;
+      const copied = await r2Storage.copyObject(publicBucket, backup.key, toBucket, newKey);
+      if (!copied.success) {
+        this.logError('SECURE', `Couldn't copy ${backup.key}`, copied.error);
+        failed++;
+        continue;
+      }
+      const removed = await r2Storage.deleteFile(backup.key, publicBucket);
+      if (!removed.success) {
+        this.logError('SECURE', `Copied but couldn't delete the public copy of ${backup.key}`, removed.error);
+        failed++;
+        continue;
+      }
+      moved++;
+    }
+    this.log('SECURE', `Older backups secured: ${moved} moved (${target}), ${failed} failed`);
+    return { moved, failed, target };
   }
 
   async cleanupOldBackups(): Promise<{ deleted: number; errors: number }> {
@@ -629,7 +681,7 @@ class DatabaseBackupService {
       if (ageDays > retentionDays) {
         this.log('CLEANUP', `Deleting old ${backup.type} backup: ${backup.key} (${ageDays.toFixed(1)} days old)`);
         
-        const deleteResult = await r2Storage.deleteFile(backup.key);
+        const deleteResult = await r2Storage.deleteFile(backup.key, this.bucketOf(backup));
         if (deleteResult.success) {
           deleted++;
         } else {
@@ -718,6 +770,9 @@ class DatabaseBackupService {
       this.log('RESTORE_DOWNLOAD', `Downloading backup from R2...`, { backupKey });
       const downloadStartTime = Date.now();
 
+      // Newer backups are in the private bucket, older ones may still be in the public one.
+      const located = (await this.listBackups()).find(b => b.key === backupKey);
+      const backupBucket = located ? this.bucketOf(located) : r2Storage.getBackupBucketName();
       const isCustomFormat = backupKey.endsWith('.dump');
       let restoreDuration: number;
       let verificationReport: VerificationResult[] | undefined;
@@ -726,7 +781,7 @@ class DatabaseBackupService {
       if (isCustomFormat) {
         const tempFile = path.join(os.tmpdir(), `pg_restore_download_${Date.now()}.dump`);
         this.log('RESTORE_DATA', 'Routing to pg_restore path — streaming .dump directly to temp file (no memory buffer)');
-        const dlResult = await r2Storage.downloadToFile(backupKey, tempFile);
+        const dlResult = await r2Storage.downloadToFile(backupKey, tempFile, backupBucket);
         if (!dlResult.success) {
           const errorMsg = "Failed to download backup file from cloud storage";
           this.logError('RESTORE_DOWNLOAD', 'Failed to download backup', dlResult.error);
@@ -749,7 +804,7 @@ class DatabaseBackupService {
         }
       } else {
         this.log('RESTORE_DATA', 'Routing to schema-aware legacy streaming path (.sql.gz)');
-        const downloadResult = await r2Storage.getFile(backupKey);
+        const downloadResult = await r2Storage.getFile(backupKey, backupBucket);
         if (!downloadResult.success || !downloadResult.data) {
           const errorMsg = "Failed to download backup file from cloud storage";
           this.logError('RESTORE_DOWNLOAD', 'Failed to download backup', downloadResult.error);

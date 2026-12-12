@@ -254,7 +254,8 @@ class R2StorageService {
   async uploadWithExactKey(
     fileBuffer: Buffer,
     key: string,
-    contentType: string
+    contentType: string,
+    bucket?: string
   ): Promise<{ success: boolean; url?: string; key?: string; error?: string }> {
     await this.ensureInitialized();
     
@@ -264,7 +265,7 @@ class R2StorageService {
 
     try {
       const command = new PutObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
         Body: fileBuffer,
         ContentType: contentType,
@@ -327,7 +328,7 @@ class R2StorageService {
     }
   }
 
-  async verifyGzipIntegrity(key: string): Promise<{ valid: boolean; error?: string }> {
+  async verifyGzipIntegrity(key: string, bucket?: string): Promise<{ valid: boolean; error?: string }> {
     await this.ensureInitialized();
 
     if (!this.isConfigured || !this.client) {
@@ -336,7 +337,7 @@ class R2StorageService {
 
     try {
       const command = new GetObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
       });
 
@@ -363,7 +364,7 @@ class R2StorageService {
     }
   }
 
-  async verifyPgdmpHeader(key: string): Promise<{ valid: boolean; error?: string }> {
+  async verifyPgdmpHeader(key: string, bucket?: string): Promise<{ valid: boolean; error?: string }> {
     await this.ensureInitialized();
 
     if (!this.isConfigured || !this.client) {
@@ -372,7 +373,7 @@ class R2StorageService {
 
     try {
       const command = new GetObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
         Range: "bytes=0-4",
       });
@@ -410,7 +411,7 @@ class R2StorageService {
     }
   }
 
-  async deleteFile(key: string): Promise<{ success: boolean; error?: string }> {
+  async deleteFile(key: string, bucket?: string): Promise<{ success: boolean; error?: string }> {
     await this.ensureInitialized();
     
     if (!this.isConfigured || !this.client) {
@@ -419,7 +420,7 @@ class R2StorageService {
 
     try {
       const command = new DeleteObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
       });
 
@@ -433,7 +434,7 @@ class R2StorageService {
     }
   }
 
-  async getFile(key: string): Promise<{ success: boolean; data?: Buffer; contentType?: string; error?: string }> {
+  async getFile(key: string, bucket?: string): Promise<{ success: boolean; data?: Buffer; contentType?: string; error?: string }> {
     await this.ensureInitialized();
     
     if (!this.isConfigured || !this.client) {
@@ -442,7 +443,7 @@ class R2StorageService {
 
     try {
       const command = new GetObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
       });
 
@@ -469,7 +470,7 @@ class R2StorageService {
     }
   }
 
-  async downloadToFile(key: string, destPath: string): Promise<{ success: boolean; sizeBytes?: number; error?: string }> {
+  async downloadToFile(key: string, destPath: string, bucket?: string): Promise<{ success: boolean; sizeBytes?: number; error?: string }> {
     await this.ensureInitialized();
 
     if (!this.isConfigured || !this.client) {
@@ -478,7 +479,7 @@ class R2StorageService {
 
     try {
       const command = new GetObjectCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
       });
 
@@ -549,7 +550,7 @@ class R2StorageService {
     return null;
   }
 
-  async listFiles(prefix: string): Promise<{ success: boolean; files?: { key: string; size: number; lastModified: Date }[]; error?: string }> {
+  async listFiles(prefix: string, bucket?: string): Promise<{ success: boolean; files?: { key: string; size: number; lastModified: Date }[]; error?: string }> {
     await this.ensureInitialized();
     
     if (!this.isConfigured || !this.client) {
@@ -558,7 +559,7 @@ class R2StorageService {
 
     try {
       const command = new ListObjectsV2Command({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Prefix: prefix,
       });
 
@@ -582,7 +583,8 @@ class R2StorageService {
     key: string,
     contentType: string,
     onProgress?: (bytesUploaded: number, partNumber: number) => void,
-    abortSignal?: { aborted: boolean }
+    abortSignal?: { aborted: boolean },
+    bucket?: string
   ): Promise<{ success: boolean; url?: string; key?: string; error?: string; totalBytes?: number }> {
     await this.ensureInitialized();
     
@@ -607,7 +609,7 @@ class R2StorageService {
       
       // 1. Initiate multipart upload
       const createCommand = new CreateMultipartUploadCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
         ContentType: contentType,
       });
@@ -635,7 +637,7 @@ class R2StorageService {
           buffer = buffer.slice(PART_SIZE);
           
           const uploadPartCommand = new UploadPartCommand({
-            Bucket: this.bucketName,
+            Bucket: bucket || this.bucketName,
             Key: key,
             UploadId: uploadId,
             PartNumber: partNumber,
@@ -669,7 +671,7 @@ class R2StorageService {
       // 3. Upload remaining data as final part (can be smaller than 5MB)
       if (buffer.length > 0) {
         const uploadPartCommand = new UploadPartCommand({
-          Bucket: this.bucketName,
+          Bucket: bucket || this.bucketName,
           Key: key,
           UploadId: uploadId,
           PartNumber: partNumber,
@@ -699,7 +701,7 @@ class R2StorageService {
 
       // 4. Complete multipart upload
       const completeCommand = new CompleteMultipartUploadCommand({
-        Bucket: this.bucketName,
+        Bucket: bucket || this.bucketName,
         Key: key,
         UploadId: uploadId,
         MultipartUpload: {
@@ -720,7 +722,7 @@ class R2StorageService {
       if (uploadId) {
         try {
           const abortCommand = new AbortMultipartUploadCommand({
-            Bucket: this.bucketName,
+            Bucket: bucket || this.bucketName,
             Key: key,
             UploadId: uploadId,
           });
@@ -746,6 +748,41 @@ class R2StorageService {
       return "";
     }
     return name;
+  }
+
+  /** The bucket product photos etc. are served from (readable by anyone with the address). */
+  getPublicBucketName(): string {
+    return this.bucketName;
+  }
+
+  /**
+   * Where database backups go: the private bucket when one is set up. Without one they fall
+   * back to the public bucket (under unguessable names) — set up a private bucket.
+   */
+  getBackupBucketName(): string {
+    return this.privateBucketName || this.bucketName;
+  }
+
+  /** A short-lived download link for an object in either bucket (super-admin backup downloads). */
+  presignDownloadUrl(bucket: string, key: string, ttlSeconds: number): string {
+    return this.presignGetUrl(bucket, key, ttlSeconds);
+  }
+
+  /** Copies an object (any bucket to any bucket) and checks it landed. Does not delete the source. */
+  async copyObject(fromBucket: string, fromKey: string, toBucket: string, toKey: string): Promise<{ success: boolean; error?: string }> {
+    await this.ensureInitialized();
+    if (!this.isConfigured || !this.client) return { success: false, error: "R2 storage not configured" };
+    try {
+      await this.client.send(new CopyObjectCommand({
+        Bucket: toBucket,
+        Key: toKey,
+        CopySource: `${fromBucket}/${fromKey.split("/").map(rfc3986).join("/")}`,
+      }));
+      await this.client.send(new HeadObjectCommand({ Bucket: toBucket, Key: toKey }));
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error?.name || error?.message };
+    }
   }
 
   isPrivateBucketConfigured(): boolean {

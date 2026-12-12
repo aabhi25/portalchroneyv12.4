@@ -42,9 +42,9 @@ export async function loadImageBuffer(input: string | Buffer): Promise<Buffer> {
     return Buffer.from(input.slice(comma + 1), "base64");
   }
   if (input.startsWith("/uploads/")) {
-    const uploadsDir = path.join(process.cwd(), "uploads");
-    const filePath = path.join(uploadsDir, input.replace(/^\/uploads\//, ""));
-    if (!filePath.startsWith(uploadsDir)) throw new Error("Invalid image path");
+    const uploadsDir = path.resolve(process.cwd(), "uploads");
+    const filePath = path.resolve(uploadsDir, input.replace(/^\/uploads\//, ""));
+    if (!filePath.startsWith(uploadsDir + path.sep)) throw new Error("Invalid image path");
     return fs.promises.readFile(filePath);
   }
   if (/^https?:\/\//i.test(input)) {

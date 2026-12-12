@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from "../lib/fetchWithTimeout";
+import { readBodyCapped, safeFetch, UnsafeUrlError } from "../lib/safeFetch";
 import type { SharedSettings } from "./whatsapp/sharedNumber";
 import OpenAI from "openai";
 import { db } from "../db";
@@ -72,6 +73,9 @@ interface MSG91MediaMessage {
 }
 
 type MSG91Message = MSG91TextMessage | MSG91MediaMessage;
+
+/** Largest WhatsApp media file we download (WhatsApp itself allows up to 100 MB documents). */
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 
 export class WhatsappService {
   private openai: OpenAI | null = null;
@@ -854,29 +858,28 @@ For example:
       
       const savedFilename = filename || urlFilename || `${mediaType}_${Date.now()}.${extension}`;
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      // The address comes from the webhook payload: never fetch the server's own network
+      // (e.g. the cloud metadata address) and never store more than MAX_MEDIA_BYTES.
       let fileResponse: Response;
+      let buffer: Buffer;
       try {
-        fileResponse = await fetch(mediaUrl, { signal: controller.signal });
+        fileResponse = await safeFetch(mediaUrl, {}, { timeoutMs: 30_000 });
+        if (!fileResponse.ok) {
+          console.error("Failed to download media file from URL:", fileResponse.status);
+          await fileResponse.body?.cancel().catch(() => {});
+          return;
+        }
+        buffer = await readBodyCapped(fileResponse, MAX_MEDIA_BYTES);
       } catch (fetchErr: any) {
-        clearTimeout(timeoutId);
-        if (fetchErr.name === "AbortError") {
-          console.error("Media download from URL timed out after 30s:", mediaUrl);
+        if (fetchErr instanceof UnsafeUrlError) {
+          console.warn("Media download refused:", fetchErr.message, urlParts.hostname);
+        } else if (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError") {
+          console.error("Media download from URL timed out after 30s:", urlParts.hostname);
         } else {
           console.error("Media download from URL failed:", fetchErr.message);
         }
         return;
       }
-      clearTimeout(timeoutId);
-
-      if (!fileResponse.ok) {
-        console.error("Failed to download media file from URL:", fileResponse.status, await fileResponse.text());
-        return;
-      }
-
-      const arrayBuffer = await fileResponse.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
 
       const mimeType = fileResponse.headers.get('content-type') || 
         (mediaType === "image" ? "image/jpeg" : "application/pdf");

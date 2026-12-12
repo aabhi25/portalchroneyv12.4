@@ -39,7 +39,8 @@ interface BackupFile {
   size: number;
   lastModified: string;
   type: "daily" | "weekly" | "monthly" | "manual";
-  url?: string;
+  /** "public" = still in the public bucket: anyone who learns its address can download it. */
+  location?: "private" | "public";
 }
 
 interface BackupStats {
@@ -397,6 +398,52 @@ export default function SuperAdminSettings({ section }: { section: SuperAdminSet
 
   // Copy-to-clipboard state for R2 URLs
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [linkBusyKey, setLinkBusyKey] = useState<string | null>(null);
+
+  // Backups have no permanent public address: each download gets a 15-minute link.
+  const getBackupLink = async (key: string): Promise<string> => {
+    const response = await fetch(`/api/super-admin/backups/download-link?key=${encodeURIComponent(key)}`, { credentials: 'include' });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || 'Could not create a download link');
+    }
+    return (await response.json()).url as string;
+  };
+
+  const withBackupLink = async (key: string, use: (url: string) => Promise<void> | void) => {
+    setLinkBusyKey(key);
+    try {
+      await use(await getBackupLink(key));
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message || "Could not create a download link", variant: "destructive" });
+    } finally {
+      setLinkBusyKey(null);
+    }
+  };
+
+  const secureOldBackupsMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch('/api/super-admin/backups/secure-old', { method: 'POST', credentials: 'include' });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error || 'Failed to move older backups');
+      }
+      return response.json() as Promise<{ moved: number; failed: number; target: "private" | "public-renamed" }>;
+    },
+    onSuccess: (result) => {
+      refetchBackups();
+      toast({
+        title: result.failed ? "Some backups couldn't be moved" : "Backups secured",
+        description: result.target === "private"
+          ? `${result.moved} moved to the private bucket${result.failed ? `, ${result.failed} failed` : ""}.`
+          : `${result.moved} renamed so their address can't be guessed${result.failed ? `, ${result.failed} failed` : ""}. Set up a private bucket to make them fully private.`,
+        variant: result.failed ? "destructive" : undefined,
+      });
+    },
+    onError: (error: any) => {
+      toast({ title: "Error", description: error.message || "Failed to move older backups", variant: "destructive" });
+    },
+  });
 
   // Restore backup mutation
   const [restoringBackup, setRestoringBackup] = useState<string | null>(null);
@@ -956,6 +1003,29 @@ export default function SuperAdminSettings({ section }: { section: SuperAdminSet
                   </Button>
                 </div>
 
+                {/* Backups still in the public bucket */}
+                {backups && backups.some((b) => b.location === "public") && (
+                  <div className="mt-4 p-3 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-900 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-medium">
+                        {backups.filter((b) => b.location === "public").length} backup(s) are in the public storage bucket
+                      </p>
+                      <p className="text-amber-800">
+                        Anyone who learns a backup's address can download the whole database. Move them out of reach now.
+                        New backups go to a private bucket once R2_PRIVATE_BUCKET_NAME is set on the server.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() => secureOldBackupsMutation.mutate()}
+                      disabled={secureOldBackupsMutation.isPending}
+                    >
+                      {secureOldBackupsMutation.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                      Move them now
+                    </Button>
+                  </div>
+                )}
+
                 {/* Backup List */}
                 {backups && backups.length > 0 && (
                   <div className="mt-4 p-4 bg-gray-50 rounded-lg border max-h-60 overflow-y-auto">
@@ -972,16 +1042,24 @@ export default function SuperAdminSettings({ section }: { section: SuperAdminSet
                               <span className="font-mono text-xs whitespace-nowrap">
                                 {backup.key.split('/').pop()}
                               </span>
-                              {backup.url && (
+                              {backup.location === "public" && (
+                                <span className="flex-shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800" title="In the public bucket: anyone who learns its address can download it">
+                                  public
+                                </span>
+                              )}
+                              {(
                                 <>
                                   <button
-                                    className="flex-shrink-0 p-0.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
-                                    title="Copy R2 URL"
+                                    className="flex-shrink-0 p-0.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-50"
+                                    title="Copy a download link (works for 15 minutes)"
+                                    disabled={linkBusyKey === backup.key}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      navigator.clipboard.writeText(backup.url ?? '');
-                                      setCopiedKey(backup.key);
-                                      setTimeout(() => setCopiedKey(null), 1500);
+                                      withBackupLink(backup.key, async (url) => {
+                                        await navigator.clipboard.writeText(url);
+                                        setCopiedKey(backup.key);
+                                        setTimeout(() => setCopiedKey(null), 1500);
+                                      });
                                     }}
                                   >
                                     {copiedKey === backup.key ? (
@@ -990,16 +1068,17 @@ export default function SuperAdminSettings({ section }: { section: SuperAdminSet
                                       <Copy className="w-3 h-3" />
                                     )}
                                   </button>
-                                  <a
-                                    href={backup.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex-shrink-0 p-0.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
-                                    title="Open in new tab"
-                                    onClick={(e) => e.stopPropagation()}
+                                  <button
+                                    className="flex-shrink-0 p-0.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-50"
+                                    title="Download"
+                                    disabled={linkBusyKey === backup.key}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      withBackupLink(backup.key, (url) => { window.location.assign(url); });
+                                    }}
                                   >
-                                    <ExternalLink className="w-3 h-3" />
-                                  </a>
+                                    {linkBusyKey === backup.key ? <Loader2 className="w-3 h-3 animate-spin" /> : <ExternalLink className="w-3 h-3" />}
+                                  </button>
                                 </>
                               )}
                             </div>
