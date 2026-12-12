@@ -105,6 +105,29 @@ async function main() {
   expect(titles(optionsAt('1', {})) === 'Design Cafe,Homelane,PMJ Jewellers', 'dealer list from the sheet (not the LOS-only dealer)', titles(optionsAt('1', {})));
   expect(titles(optionsAt('2', { dealer_name: 'Homelane' })) === 'Bengaluru,Hyderabad', 'cities by dealer');
   expect(titles(optionsAt('3', { dealer_name: 'Design Cafe', dealer_city: 'Bengaluru' })) === 'HSR,Whitefield', 'stores by dealer + city');
+
+  // Busy cities first: Homelane journeys picked Hyderabad 3 times, Bengaluru once (and Design Cafe's
+  // Bengaluru picks don't count for Homelane). Old journeys (over 90 days) don't count.
+  {
+    const session = (dealer: string, city: string, daysAgo = 1) => ({
+      businessAccountId: acct.id, flowId: flow.id, senderPhone: `91${Math.floor(Math.random() * 1e10)}`, currentStepKey: '3', status: 'completed',
+      collectedData: { dealer_name: dealer, dealer_city: city }, createdAt: new Date(Date.now() - daysAgo * 86_400_000),
+    });
+    await db.insert(schema.whatsappFlowSessions).values([
+      session('Homelane', 'Hyderabad'), session('Homelane', 'Hyderabad'), session('Homelane', 'Hyderabad'), session('Homelane', 'Bengaluru'),
+      session('Design Cafe', 'Bengaluru'), session('Design Cafe', 'Bengaluru'), session('Design Cafe', 'Bengaluru'), session('Design Cafe', 'Bengaluru'),
+      session('Homelane', 'Bengaluru', 120), session('Homelane', 'Bengaluru', 120), session('Homelane', 'Bengaluru', 120), session('Homelane', 'Bengaluru', 120),
+    ] as any);
+    svc.forgetSheetSnapshot(acct.id);
+    svc.forgetCityUsage(acct.id);
+    const busy = await whatsappFlowService.getFlowSteps(flow.id);
+    const citiesFor = (dealer: string) => titles(((whatsappFlowService as any).resolveStepOptions(busy.find(s => s.stepKey === '2'), { dealer_name: dealer }).options.dropdownItems as any[]));
+    expect(citiesFor('Homelane') === 'Hyderabad,Bengaluru', 'cities: most picked first, per dealer, last 90 days only', citiesFor('Homelane'));
+    expect(titles(optionsAt('3', { dealer_name: 'Design Cafe', dealer_city: 'Bengaluru' })) === 'HSR,Whitefield', 'stores stay A–Z');
+    await db.delete(schema.whatsappFlowSessions).where(eq(schema.whatsappFlowSessions.flowId, flow.id));
+    svc.forgetSheetSnapshot(acct.id);
+    svc.forgetCityUsage(acct.id);
+  }
   const hlHsr = optionsAt('4', { dealer_name: 'Homelane', dealer_city: 'Bengaluru', store_name: 'HSR' });
   const dcHsr = optionsAt('4', { dealer_name: 'Design Cafe', dealer_city: 'Bengaluru', store_name: 'HSR' });
   expect(JSON.stringify(dcHsr.map(x => x.value)) === '["32","34"]', "Design Cafe HSR shows Design Cafe's schemes", dcHsr);

@@ -8,7 +8,7 @@
  */
 import { db } from "../db";
 import { crmStoreCredentials, whatsappFlows, whatsappFlowSteps, whatsappSettings, type CrmStoreCredential, type WhatsappFlowStep } from "@shared/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   SHEET_LEVELS, normKey, parseActive, parseEmiSchemes, rowKey, suggestSheetLevel,
   type EmiScheme, type SheetLevel, type StoreSheetRow, type StoreSheetRowInput,
@@ -234,6 +234,8 @@ export interface SheetSnapshot {
   enabled: boolean;
   rows: StoreSheetRow[];   // active, shown in the journey
   loadedAt: number;
+  /** How often each city was picked in the journey lately ("dealer|city" and "*|city", normalised). */
+  cityUses?: Map<string, number>;
 }
 const SNAPSHOT_TTL_MS = 30_000;
 const snapshots = new Map<string, SheetSnapshot>();
@@ -247,9 +249,55 @@ export async function getSheetSnapshot(businessAccountId: string): Promise<Sheet
   if (cached && Date.now() - cached.loadedAt < SNAPSHOT_TTL_MS) return cached;
   const enabled = await isSheetEnabled(businessAccountId);
   const rows = enabled ? (await listRows(businessAccountId)).filter(r => r.isActive && r.inJourney) : [];
-  const snap = { enabled, rows, loadedAt: Date.now() };
+  const cityUses = enabled ? await cityUsage(businessAccountId).catch(err => {
+    console.warn('[Store Sheet] City usage unavailable, cities stay A–Z:', err?.message || err);
+    return new Map<string, number>();
+  }) : undefined;
+  const snap = { enabled, rows, loadedAt: Date.now(), cityUses };
   snapshots.set(businessAccountId, snap);
   return snap;
+}
+
+const CITY_USAGE_TTL_MS = 60 * 60_000;
+const CITY_USAGE_DAYS = 90;
+const cityUsageCache = new Map<string, { at: number; uses: Map<string, number> }>();
+
+export function forgetCityUsage(businessAccountId: string) {
+  cityUsageCache.delete(businessAccountId);
+}
+
+/**
+ * How often each city was picked in this account's journey over the last 90 days, so the busy
+ * cities come first in the WhatsApp list (fewer "More options →" taps). Counted per dealer
+ * ("dealer|city") and overall ("*|city"). Cached for an hour.
+ */
+export async function cityUsage(businessAccountId: string): Promise<Map<string, number>> {
+  const cached = cityUsageCache.get(businessAccountId);
+  if (cached && Date.now() - cached.at < CITY_USAGE_TTL_MS) return cached.uses;
+  const uses = new Map<string, number>();
+  const flow = await getActiveFlow(businessAccountId);
+  const steps = flow ? await db.select().from(whatsappFlowSteps).where(eq(whatsappFlowSteps.flowId, flow.id)) : [];
+  const fieldOf = (level: SheetLevel) => steps.find(st => levelOf(st) === level && st.saveToField)?.saveToField || null;
+  const cityField = fieldOf('city');
+  const dealerField = fieldOf('dealer');
+  if (cityField) {
+    const res = await db.execute(sql`
+      SELECT ${dealerField ? sql`collected_data->>${dealerField}` : sql`NULL`} AS dealer, collected_data->>${cityField} AS city, COUNT(*)::int AS n
+      FROM whatsapp_flow_sessions
+      WHERE business_account_id = ${businessAccountId}
+        AND created_at > NOW() - (${CITY_USAGE_DAYS} * INTERVAL '1 day')
+        AND COALESCE(collected_data->>${cityField}, '') <> ''
+      GROUP BY 1, 2
+    `);
+    for (const r of res.rows as any[]) {
+      const city = normKey(String(r.city));
+      const n = Number(r.n) || 0;
+      if (r.dealer) uses.set(`${normKey(String(r.dealer))}|${city}`, (uses.get(`${normKey(String(r.dealer))}|${city}`) || 0) + n);
+      uses.set(`*|${city}`, (uses.get(`*|${city}`) || 0) + n);
+    }
+  }
+  cityUsageCache.set(businessAccountId, { at: Date.now(), uses });
+  return uses;
 }
 
 const slug = (s: string) => normKey(s).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || 'x';
@@ -289,7 +337,16 @@ export function applySheetToSteps(steps: WhatsappFlowStep[], snap: SheetSnapshot
         const r = rows[0];
         return (r?.emiSchemes || []).map((s, n) => ({ id: `emi_${slug(s.label)}_${n}`, title: s.label, value: s.schemeId }));
       }
-      return uniqueSorted(rows.map(r => valueOf(r, level))).map(v => ({ id: `${level}_${slug(v)}`, title: v, value: v }));
+      let values = uniqueSorted(rows.map(r => valueOf(r, level)));
+      if (level === 'city' && snap.cityUses && snap.cityUses.size > 0) {
+        // Busy cities first (for this dealer when the dealer is asked first), then A–Z.
+        // (A dealer with no picks yet, e.g. just renamed in the sheet, uses all dealers' picks.)
+        let dealer = parents.includes('dealer') && rows[0] ? normKey(rows[0].dealer) : '*';
+        if (dealer !== '*' && !Array.from(snap.cityUses.keys()).some(k => k.startsWith(`${dealer}|`))) dealer = '*';
+        const uses = (city: string) => snap.cityUses!.get(`${dealer}|${normKey(city)}`) || 0;
+        values = values.map((v, i) => ({ v, i, n: uses(v) })).sort((a, b) => b.n - a.n || a.i - b.i).map(x => x.v);
+      }
+      return values.map(v => ({ id: `${level}_${slug(v)}`, title: v, value: v }));
     };
     if (parents.length === 0) {
       built.set(step.id, { ...base, dropdownItems: itemsFor(snap.rows), dependsOnFields: undefined, dependsOnField: undefined, conditionalOptions: undefined });
