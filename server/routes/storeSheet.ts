@@ -108,8 +108,4 @@ router.post("/api/store-sheet/los-import/:importId/undo", handle(async (req, _re
   return result;
 }));
 
-router.post("/api/store-sheet/seed-from-journey/preview", handle((_req, _res, id) => sheet.planSeedFromJourney(id)));
-
-router.post("/api/store-sheet/seed-from-journey/apply", handle((_req, _res, id) => sheet.applySeedFromJourney(id)));
-
 export default router;

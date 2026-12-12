@@ -78,21 +78,19 @@ async function main() {
     cred('Cloudnine', 'Cloudnine-Andheri', 'Mumbai', 401),   // not part of the WhatsApp journey
   ] as any);
 
-  // ── Build the sheet from the journey ───────────────────────────────────────
-  const plan = await svc.planSeedFromJourney(acct.id);
-  const find = (d: string, c: string, s: string) => plan.rows.find(r => r.dealer === d && r.city === c && r.store === s);
-  expect(plan.rows.length === 6, 'seed: one row per journey store', plan.rows.length);
-  expect(find('Homelane', 'Hyderabad', 'Kokapet')?.losStoreName === 'Homelane-Kokapet - Hyderabad', "Homelane Kokapet linked to Homelane's LOS store, not PMJ's", find('Homelane', 'Hyderabad', 'Kokapet'));
-  expect(find('PMJ Jewellers', 'Kokapet', 'Kokapet')?.losStoreName === 'Kokapet', 'PMJ Kokapet linked to PMJ');
-  expect(find('Design Cafe', 'Bengaluru', 'HSR')?.losStoreName === 'HSR-Bengaluru' && find('Homelane', 'Bengaluru', 'HSR')?.losStoreName === 'Homelane-HSR- Bengaluru', 'HSR linked per dealer');
-  expect(formatEmiSchemes(find('Homelane', 'Hyderabad', 'Kokapet')!.emiSchemes) === '6/1=5; 12/1=8', 'dealer-specific EMI list ("Kokapet Homelane") used');
-  expect(formatEmiSchemes(find('Design Cafe', 'Bengaluru', 'Whitefield')!.emiSchemes) === '6/1=32; 9/1=33; 12/1=34', 'unused "Whitefield Design café" list now used for Design Cafe');
-  const hlWhitefield = find('Homelane', 'Bengaluru', 'Whitefield')!;
-  expect(hlWhitefield.notes.some(n => /more than one dealer/.test(n)) && hlWhitefield.emiSchemes.length === 2, 'merged EMI list flagged and de-duplicated', hlWhitefield);
-  await svc.applySeedFromJourney(acct.id);
+  // ── The sheet as an upload leaves it: names customers see, cities and EMI schemes ──
+  const sheetRow = async (storeId: number, dealer: string, city: string, store: string, schemes: string) =>
+    db.update(schema.crmStoreCredentials).set({ displayDealerName: dealer, displayStoreName: store, city, emiSchemes: parseEmiSchemes(schemes), showInJourney: true } as any)
+      .where(eq(schema.crmStoreCredentials.storeId, storeId));
+  await sheetRow(101, 'Homelane', 'Bengaluru', 'HSR', '6/1=32; 12/1=34');
+  await sheetRow(102, 'Homelane', 'Bengaluru', 'Whitefield', '6/1=5; 12/1=9');
+  await sheetRow(103, 'Homelane', 'Hyderabad', 'Kokapet', '6/1=5; 12/1=8');
+  await sheetRow(201, 'Design Cafe', 'Bengaluru', 'HSR', '6/1=32; 12/1=34');
+  await sheetRow(202, 'Design Cafe', 'Bengaluru', 'Whitefield', '6/1=32; 9/1=33; 12/1=34');
+  await sheetRow(301, 'PMJ Jewellers', 'Kokapet', 'Kokapet', '6/1=5');
+  await db.update(schema.crmStoreCredentials).set({ showInJourney: false } as any).where(eq(schema.crmStoreCredentials.storeId, 401));
   let rows = await svc.listRows(acct.id);
-  expect(rows.length === 7 && rows.find(r => r.losStoreName === 'Cloudnine-Andheri')?.inJourney === false, 'seed applied; LOS-only dealer kept but not in journey', rows.length);
-  expect((await svc.planSeedFromJourney(acct.id)).rows.length === 0, 'seeding twice adds nothing');
+  expect(rows.length === 7 && rows.find(r => r.losStoreName === 'Cloudnine-Andheri')?.inJourney === false, 'sheet ready; LOS-only dealer kept but not in journey', rows.length);
 
   // ── Link steps and switch on ─────────────────────────────────────────────
   await svc.updateSettings(acct.id, { enabled: true, stepLevels: { [dealerStep.id]: 'dealer', [cityStep.id]: 'city', [storeStep.id]: 'store', [emiStep.id]: 'emi' } });

@@ -53,23 +53,8 @@ interface SheetResponse {
   linkedSteps: LinkedStep[];
   flowName: string | null;
   canRevealSecrets: boolean;
-  /** Stores in the journey's own lists that aren't in the sheet yet. */
-  journeyStoresNotInSheet: number;
   /** Newest upload in the LOS layout that can be undone. */
   lastLosImport: LosLastImport | null;
-}
-
-interface NamedRow { dealer: string; city: string; store: string }
-
-interface SeedPreview {
-  rows: (NamedRow & {
-    emiSchemes: EmiScheme[];
-    matchedCredentialId: string | null;
-    losStoreName: string | null;
-    notes: string[];
-  })[];
-  unmatchedCount: number;
-  alreadyInSheet: number;
 }
 
 async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -520,112 +505,6 @@ function LinkedStepsPanel({
   );
 }
 
-// ─── Build from journey ──────────────────────────────────────────────────────
-
-function SeedCard({ isEmpty, onHide }: { isEmpty: boolean; onHide: () => void }) {
-  const [preview, setPreview] = useState<SeedPreview | null>(null);
-
-  const loadPreview = useMutation({
-    mutationFn: () => api<SeedPreview>("POST", "/api/store-sheet/seed-from-journey/preview"),
-    onSuccess: setPreview,
-    onError: showError,
-  });
-  const apply = useMutation({
-    mutationFn: () => api<{ created: number; updated: number }>("POST", "/api/store-sheet/seed-from-journey/apply"),
-    onSuccess: r => {
-      toast({ title: "Sheet built from your journey", description: `${plural(r.created, "store")} added, ${plural(r.updated, "store")} updated.` });
-      setPreview(null);
-    },
-    onError: showError,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-  });
-
-  return (
-    <>
-      <Card className="border-purple-200 bg-gradient-to-br from-purple-50 to-white">
-        <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
-          <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-purple-500 to-violet-600 flex items-center justify-center shrink-0">
-            <Sparkles className="h-5 w-5 text-white" />
-          </div>
-          <div className="flex-1">
-            <p className="font-medium">Build from your current journey</p>
-            <p className="text-sm text-muted-foreground">
-              {isEmpty
-                ? "Fill this sheet in one go from the dealer, city, store and EMI lists already typed into your guided journey. Stores are matched to your existing LOS store records."
-                : "Your guided journey has stores that aren't in this sheet yet. Add them from the lists typed into the journey — you'll see exactly what changes before anything is saved."}
-            </p>
-          </div>
-          <div className="flex gap-2 shrink-0">
-            {!isEmpty && <Button variant="ghost" size="sm" onClick={onHide}>Hide</Button>}
-            <Button onClick={() => loadPreview.mutate()} disabled={loadPreview.isPending}>
-              {loadPreview.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
-              Preview
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Dialog open={!!preview} onOpenChange={o => !o && setPreview(null)}>
-        <DialogContent className="max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>Build the sheet from your journey</DialogTitle>
-            <DialogDescription>
-              {preview && (
-                <>
-                  {plural(preview.rows.length, "store")} found in your journey
-                  {preview.alreadyInSheet > 0 && ` · ${preview.alreadyInSheet} already in the sheet`}
-                  {preview.unmatchedCount > 0 && ` · ${preview.unmatchedCount} without a matching LOS store`}
-                </>
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          {preview && (preview.rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-6 text-center">Nothing to build — your journey has no dealer/city/store lists, or everything is already in the sheet.</p>
-          ) : (
-            <div className="max-h-[55vh] overflow-auto rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/60 sticky top-0">
-                  <tr className="text-left">
-                    <th className="p-2 font-medium">Dealer</th>
-                    <th className="p-2 font-medium">City</th>
-                    <th className="p-2 font-medium">Store</th>
-                    <th className="p-2 font-medium">EMI schemes</th>
-                    <th className="p-2 font-medium">LOS store</th>
-                    <th className="p-2 font-medium">Notes</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {preview.rows.map((r, i) => (
-                    <tr key={i} className="align-top">
-                      <td className="p-2">{r.dealer}</td>
-                      <td className="p-2">{r.city}</td>
-                      <td className="p-2">{r.store}</td>
-                      <td className="p-2"><EmiChips schemes={r.emiSchemes} max={6} /></td>
-                      <td className="p-2">
-                        {r.matchedCredentialId
-                          ? <span className="text-green-700">{r.losStoreName || "Matched"}</span>
-                          : <span className="text-amber-700">No LOS store found — add SID/secret later</span>}
-                      </td>
-                      <td className="p-2 text-xs text-muted-foreground">{r.notes.join(" · ")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
-            <Button onClick={() => apply.mutate()} disabled={apply.isPending || !preview?.rows.length}>
-              {apply.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-              Create sheet
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
 // ─── Add store ───────────────────────────────────────────────────────────────
 
 const EMPTY_NEW: StoreSheetRowInput & { emiSchemes: EmiScheme[] } = {
@@ -753,7 +632,6 @@ export default function StoreSheet() {
   const [stepsOpen, setStepsOpen] = useState(false);
   const [pendingEnable, setPendingEnable] = useState(false);
   const [confirmEnable, setConfirmEnable] = useState(false);
-  const [seedHidden, setSeedHidden] = useState(false);
 
   const [search, setSearch] = useState("");
   const [dealerFilter, setDealerFilter] = useState("all");
@@ -995,10 +873,6 @@ export default function StoreSheet() {
         }}
       />
 
-      {(rows.length === 0 || (data.journeyStoresNotInSheet > 0 && !seedHidden)) && (
-        <SeedCard isEmpty={rows.length === 0} onHide={() => setSeedHidden(true)} />
-      )}
-
       {/* Sheet */}
       <Card>
         <CardHeader className="space-y-3">
@@ -1142,7 +1016,7 @@ export default function StoreSheet() {
                   <tr>
                     <td colSpan={colCount} className="py-12 text-center text-muted-foreground">
                       {rows.length === 0
-                        ? <><Store className="h-8 w-8 mx-auto mb-2 opacity-40" />No stores yet. Build the sheet from your journey, upload an Excel file, or add a store.</>
+                        ? <><Store className="h-8 w-8 mx-auto mb-2 opacity-40" />No stores yet. Download the template, fill it in and upload it, or add a store.</>
                         : "No stores match your filters."}
                     </td>
                   </tr>
