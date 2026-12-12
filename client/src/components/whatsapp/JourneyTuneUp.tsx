@@ -29,15 +29,23 @@ export function JourneyTuneUp({ flowId, onChanged }: { flowId: string; onChanged
     onChanged();
     toast({ title });
   };
+  // On a failure the journey may still have changed (or changed elsewhere): show it as it is now.
+  const failed = (title: string, e: any) => {
+    setOpen(null);
+    queryClient.invalidateQueries({ queryKey: key });
+    onChanged();
+    toast({ title, description: e?.message, variant: "destructive" });
+  };
   const apply = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/whatsapp/flows/${flowId}/tune-up/apply`)).json(),
+    // apiRequest already returns the parsed reply.
+    mutationFn: () => apiRequest("POST", `/api/whatsapp/flows/${flowId}/tune-up/apply`),
     onSuccess: () => done("Journey tuned up"),
-    onError: (e: any) => toast({ title: "Couldn't tune up the journey", description: e?.message, variant: "destructive" }),
+    onError: (e: any) => failed("Couldn't tune up the journey", e),
   });
   const undo = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/whatsapp/flows/${flowId}/tune-up/undo`)).json(),
+    mutationFn: () => apiRequest("POST", `/api/whatsapp/flows/${flowId}/tune-up/undo`),
     onSuccess: () => done("Tune-up undone"),
-    onError: (e: any) => toast({ title: "Couldn't undo the tune-up", description: e?.message, variant: "destructive" }),
+    onError: (e: any) => failed("Couldn't undo the tune-up", e),
   });
 
   const changes = data?.changes ?? [];
