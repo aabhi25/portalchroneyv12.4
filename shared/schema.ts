@@ -3701,6 +3701,9 @@ export const whatsappFlowSteps = pgTable("whatsapp_flow_steps", {
     inputValidation?: string; // For input type - regex or validation type
     requiredFields?: string[]; // For text/input type - required fields that must be collected
     selectedFields?: { fieldKey: string; fieldLabel: string; isRequired: boolean }[]; // All selected fields with required/optional flag
+    copyFields?: { [buttonId: string]: { from: string; to: string }[] }; // Button tap copies answers (Journey tune-up)
+    onlyIfFilled?: string[]; // ask the step only when all these fields have a value
+    skipIfFilled?: string[]; // skip the step when all these fields have a value
   }>(), // Options for interactive messages
   nextStepMapping: jsonb("next_step_mapping").$type<{
     [optionId: string]: string; // Maps option ID to next step key
@@ -5432,6 +5435,20 @@ export const whatsappNumberShares = pgTable("whatsapp_number_shares", {
 ]);
 
 export type WhatsappNumberShare = typeof whatsappNumberShares.$inferSelect;
+
+// Journey tune-up (WhatsApp journey page): what one click changed, kept so it can be undone.
+export const journeyTuneups = pgTable("journey_tuneups", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessAccountId: varchar("business_account_id").notNull().references(() => businessAccounts.id, { onDelete: "cascade" }),
+  flowId: varchar("flow_id").notNull().references(() => whatsappFlows.id, { onDelete: "cascade" }),
+  appliedBy: text("applied_by"),
+  appliedAt: timestamp("applied_at").notNull().defaultNow(),
+  undoneAt: timestamp("undone_at"),
+  snapshot: jsonb("snapshot").notNull(), // settings as they were before, for undo
+  changes: jsonb("changes").notNull(), // what was changed, in words
+}, (table) => [
+  index("journey_tuneups_flow_idx").on(table.flowId, table.appliedAt),
+]);
 
 export const smartReplies = pgTable("smart_replies", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

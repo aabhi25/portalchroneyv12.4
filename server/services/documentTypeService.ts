@@ -405,6 +405,11 @@ Also include:
   private invalidateCache(businessAccountId: string): void {
     this.cache.delete(businessAccountId);
   }
+
+  /** Forget the cached document types (after settings were changed outside this service). */
+  clearCache(businessAccountId: string): void {
+    this.invalidateCache(businessAccountId);
+  }
 }
 
 export const documentTypeService = new DocumentTypeService();

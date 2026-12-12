@@ -90,6 +90,7 @@ import { WA_LIMITS, promptLimitFor, whatsappStepProblems } from "@shared/whatsap
 import { whatsappJourneyWarnings } from "@shared/journeyWarnings";
 import { WaCharCounter } from "@/components/whatsapp/WaCharCounter";
 import { CrmStepPicker } from "@/components/journeys/CrmStepPicker";
+import { JourneyTuneUp } from "@/components/whatsapp/JourneyTuneUp";
 
 type SharedNumberSummary =
   | { role: "linked"; ownerAccountId: string; ownerName: string; number: string | null; tag: string; landingPageLink: string | null }
@@ -4089,6 +4090,19 @@ function FlowBuilderSection() {
       options.sheetLevel = sheetLevel;
     }
 
+    // Keep a button step's copy/skip rules (set by Journey tune-up, not editable here).
+    const prevOpts = (editingStep?.options as any) || {};
+    if (stepType === "buttons" && prevOpts.copyFields) {
+      options = options || {};
+      options.copyFields = prevOpts.copyFields;
+    }
+    for (const rule of ["onlyIfFilled", "skipIfFilled"] as const) {
+      if (Array.isArray(prevOpts[rule]) && prevOpts[rule].length > 0) {
+        options = options || {};
+        options[rule] = prevOpts[rule];
+      }
+    }
+
     // Add documentTypes for upload steps
     if (stepType === "upload" && stepDocumentTypes.length > 0) {
       options = options || {};
@@ -4254,6 +4268,8 @@ function FlowBuilderSection() {
               </Button>
             </div>
             
+            <JourneyTuneUp flowId={selectedFlow.id} onChanged={() => refetchSteps()} />
+
             {journeyWarnings.length > 0 && (
               <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="wa-journey-warnings">
                 <p className="font-medium flex items-center gap-1.5">

@@ -167,6 +167,7 @@ import knowledgeChannelsRoutes, { invalidateKnowledgeCaches } from "./routes/kno
 import { parseChannelsInput, isKnowledgeChannel } from "@shared/knowledgeChannels";
 import { sanitizeCustomInstructionsChannels } from "./services/chatContext/customInstructions";
 import storeSheetRoutes from "./routes/storeSheet";
+import journeyTuneUpRoutes from "./routes/journeyTuneUp";
 import { inboundMessageLimiter, unsupportedMessageNotice } from "./services/inboundMessageLimiter";
 import { createMetaWebhookSignatureGuard, describeMetaWebhookSignature, timingSafeEqualStrings } from "./services/metaWebhookSignature";
 import { validatePhoneNumber } from "@shared/validation/phone";
@@ -725,6 +726,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use(leadDocumentRereadRoutes);
   app.use(knowledgeChannelsRoutes);
   app.use(storeSheetRoutes);
+  app.use(journeyTuneUpRoutes);
   
   // Widget routes (must be before authentication routes)
   // Serve minified widget.js for better performance (138KB vs 229KB original)

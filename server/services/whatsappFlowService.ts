@@ -61,6 +61,10 @@ interface FlowStepOptions {
   dependsOnFields?: string[]; // Multiple parent fields for composite key (e.g. ["dealer_name","city_name"])
   conditionalOptions?: { [compositeKey: string]: { id: string; title: string; value: string; followUpPrompt?: string }[] }; // Options per parent value/combo
   fallbackOptions?: { id: string; title: string; value: string; followUpPrompt?: string }[]; // Shown when parent value not matched
+  // Button steps: tapping a button copies answers (e.g. "Same as Aadhaar" → Aadhaar address into current address).
+  copyFields?: { [buttonId: string]: { from: string; to: string }[] };
+  onlyIfFilled?: string[]; // ask this step only when all these fields have a value (else skip it)
+  skipIfFilled?: string[]; // skip this step when all these fields already have a value
 }
 
 interface NextStepMapping {
@@ -364,6 +368,26 @@ export class WhatsappFlowService {
       if (this.normalizeFieldName(key) === normalized) return data[key];
     }
     return undefined;
+  }
+
+  /** A step's own ask-only-if / skip-if rules (options.onlyIfFilled / options.skipIfFilled). */
+  private skipByFieldRules(step: { options?: unknown }, data: Record<string, any>): boolean {
+    const o = (step.options || {}) as FlowStepOptions;
+    if (Array.isArray(o.onlyIfFilled) && o.onlyIfFilled.length > 0 && !o.onlyIfFilled.every(f => this.hasFieldValue(data, f))) return true;
+    if (Array.isArray(o.skipIfFilled) && o.skipIfFilled.length > 0 && o.skipIfFilled.every(f => this.hasFieldValue(data, f))) return true;
+    return false;
+  }
+
+  /** Tapping a button with options.copyFields copies each filled source field into its target. */
+  private applyButtonCopies(step: { options?: unknown; stepKey?: string }, buttonId: string, data: Record<string, any>): void {
+    const pairs = ((step.options || {}) as FlowStepOptions).copyFields?.[buttonId];
+    if (!Array.isArray(pairs)) return;
+    for (const { from, to } of pairs) {
+      const value = from && to ? this.findFieldValue(data, from) : undefined;
+      if (value === undefined || value === null || String(value).trim() === "") continue;
+      data[to] = value;
+      console.log(`[WhatsApp Flow] Button tap copied "${from}" into "${to}" (step ${step.stepKey ?? "?"})`);
+    }
   }
 
   private hasFieldValue(data: Record<string, any>, fieldName: string): boolean {
@@ -3385,7 +3409,8 @@ Return only JSON: {"optionId":"one configured id" | null}`,
             if (
               (nextStep.saveToField && this.hasFieldValue(collectedData, nextStep.saveToField)) ||
               allRequiredFilled ||
-              allSelectedFilled
+              allSelectedFilled ||
+              this.skipByFieldRules(nextStep, collectedData)
             ) {
               console.log(`[WhatsApp Flow] Auto-skipping step "${nextStep.stepKey}" (all required fields already filled from document)`);
               continue;
@@ -3413,6 +3438,8 @@ Return only JSON: {"optionId":"one configured id" | null}`,
       ) || await this.matchTypedChoice(businessAccountId, currentStep.prompt, message, options.buttons);
 
       if (selectedButton) {
+        // Copies first, so the next step is chosen knowing what they filled in.
+        this.applyButtonCopies(currentStep, selectedButton.id, collectedData);
         const mappedStep = nextStepMapping?.[selectedButton.id];
         nextStepKey = resolveNextStepKey(mappedStep || currentStep.defaultNextStep);
         collectedData[currentStep.saveToField || "selection"] = selectedButton.title;
@@ -3939,6 +3966,7 @@ Return only JSON: {"optionId":"one configured id" | null}`,
     // Auto-advance past steps whose fields are all already filled (e.g. from document extraction)
     const stepShouldSkip = (s: any): boolean => {
       if (s.saveToField && this.hasFieldValue(collectedData, s.saveToField)) return true;
+      if (this.skipByFieldRules(s, collectedData)) return true;
       const o = s.options as any;
       if (Array.isArray(o?.requiredFields) && o.requiredFields.length > 0 &&
         o.requiredFields.every((f: string) => this.hasFieldValue(collectedData, f))) return true;
