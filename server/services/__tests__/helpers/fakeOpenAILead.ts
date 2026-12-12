@@ -49,11 +49,11 @@ export function compliantReply(call: LeadRecordedCall): string {
   if (call.purpose === 'continuation' && instr) {
     const ask = instr.match(/ask (?:them to re-enter only their|for their|once for their) ([a-zA-Z ]+?)(?:[.(—]| only| \(| before|$)/);
     if (/re-enter/.test(instr) && ask) return `Sorry, that doesn't look right. Could you re-enter your ${ask[1].trim()}?`;
-    if (/before answering/.test(instr) && ask) return `Thanks! Could you share your ${ask[1].trim()}?`;
+    if (/needed to follow up/.test(instr) && ask) return `Thanks! Here is the answer. Could you share your ${ask[1].trim()}?`;
   }
   const now = (rules.match(/^NOW: (.*)$/m) || [])[1] || '';
   const label = (s: string) => (s.match(/their (name|mobile number|WhatsApp number|email address)/) || [])[1];
-  if (/^MANDATORY/.test(now)) return `I'd love to help with that! Before I answer, may I have your ${label(now)}?`;
+  if (/^REQUIRED DETAIL/.test(now)) return `Here is the answer about "${lastUser(call).slice(0, 40)}". May I have your ${label(now)}?`;
   if (/also on WhatsApp/.test(now)) return 'Sure! Is this number also on WhatsApp?';
   if (/call back/.test(now)) return `Of course! Could you share your ${label(now)} so our team can call you?`;
   if (/ask (?:once|ONE more time)/.test(now) && label(now)) return `Here is the answer about "${lastUser(call).slice(0, 40)}". Could you share your ${label(now)}?`;

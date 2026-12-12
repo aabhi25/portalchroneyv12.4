@@ -20,7 +20,7 @@ import type { LeadFieldId, NormalizedLeadField } from './fields';
 export const OPTIONAL_MAX_ASKS = 2;
 /** …and never again once the visitor declines it (refusals counted explicitly). */
 export const OPTIONAL_DECLINES_TO_STOP = 1;
-/** A mandatory field stops blocking answers after this many refusals (explicit or ignored asks)… */
+/** A mandatory field (always asked after answering) stops coming back every other reply after this many explicit refusals… */
 export const MANDATORY_REFUSAL_CAP = 2;
 /** …after which it is re-asked (after answering) at most this many more times… */
 export const MANDATORY_ASKS_AFTER_CAP = 1;
@@ -40,7 +40,8 @@ export interface LeadCaptureState {
   v: 1;
   fields: Partial<Record<LeadFieldId, LeadFieldState>>;
   /** What the latest assistant reply asked for (visitor message number `at`). */
-  lastAsk: { fields: LeadFieldId[]; at: number; mode: 'block' | 'after_answer'; whatsappConfirm?: boolean; phoneKnown?: boolean } | null;
+  /** mode: 'required' (older conversations may hold 'block', its earlier name) or 'after_answer'. */
+  lastAsk: { fields: LeadFieldId[]; at: number; mode: 'required' | 'block' | 'after_answer'; whatsappConfirm?: boolean; phoneKnown?: boolean } | null;
   /** Highest visitor message number already applied by applyUserTurn. */
   processedUserMsg: number;
   /** Whether the visitor declined in the latest processed message (for the prompt). */
@@ -154,9 +155,7 @@ export function applyAssistantReply(
     fields: NormalizedLeadField[];
     collected: Set<LeadFieldId>;
     plannedId?: LeadFieldId | null;
-    plannedMode?: 'block' | 'after_answer' | null;
-    /** The field the resolver said to ask BEFORE answering this turn (deterministic, not an intent option). */
-    blockAskId?: LeadFieldId | null;
+    plannedMode?: 'required' | 'after_answer' | null;
     whatsappConfirm?: boolean;
     phoneKnown?: boolean;
   },
@@ -167,13 +166,6 @@ export function applyAssistantReply(
     if (turn.collected.has(id) && !(id === 'whatsapp' && turn.whatsappConfirm)) return false;
     return byId.has(id) || (id === 'mobile' && byId.has('whatsapp'));
   }).map(id => (id === 'mobile' && !byId.has('mobile') ? 'whatsapp' as LeadFieldId : id));
-  // A mandatory field the model was told to ask for before answering, with a reply that is a
-  // question, counts as asked even when the phrasing isn't recognised — so refusals are still
-  // capped instead of nagging forever.
-  if (turn.blockAskId && !asked.includes(turn.blockAskId)
-    && !turn.collected.has(turn.blockAskId) && /\?/.test(turn.replyText)) {
-    asked.push(turn.blockAskId);
-  }
   // "Is 98xxxx also your WhatsApp?" — confirmation asks are about the whatsapp field.
   const unique = Array.from(new Set(asked));
   if (unique.length === 0) {
@@ -183,13 +175,13 @@ export function applyAssistantReply(
   for (const id of unique) {
     const f = byId.get(id);
     const fs = fieldState(s, id);
-    if (f?.required && fs.declines + fs.ignored >= MANDATORY_REFUSAL_CAP) fs.asksAfterCap += 1;
+    if (f?.required && fs.declines >= MANDATORY_REFUSAL_CAP) fs.asksAfterCap += 1;
     fs.asked += 1;
     fs.lastAskedAt = turn.n;
     if (f?.required && f.strategy === 'intent') fs.pending = true;
     s.fields[id] = fs;
   }
-  const mode: 'block' | 'after_answer' = turn.plannedId && unique.includes(turn.plannedId) && turn.plannedMode ? turn.plannedMode : 'after_answer';
+  const mode: 'required' | 'after_answer' = turn.plannedId && unique.includes(turn.plannedId) && turn.plannedMode ? turn.plannedMode : 'after_answer';
   s.lastAsk = {
     fields: unique,
     at: turn.n,

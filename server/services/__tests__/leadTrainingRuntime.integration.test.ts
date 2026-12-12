@@ -142,13 +142,13 @@ async function main() {
     expect(r3.convId === r1.convId, 'after the restart the same conversation is resumed', { r1: r1.convId, r3: r3.convId });
     const sentHistory = (r3.main?.messages || []).map(m => textOf(m.content)).join('\n');
     expect(sentHistory.includes('tell me about the MBA program'), 'history was reloaded from the DB for the model');
-    expect(/^MANDATORY/.test(nowLine(r3.rules)) && /their name/.test(nowLine(r3.rules)), 'msg #3 (counted in the DB): name is asked, blocking', nowLine(r3.rules));
+    expect(/^REQUIRED DETAIL/.test(nowLine(r3.rules)) && /their name/.test(nowLine(r3.rules)), 'msg #3 (counted in the DB): name is asked, after the answer', nowLine(r3.rules));
     expect(/may I have your name/i.test(r3.text), 'reply asks for the name', r3.text);
     const r4 = await say(biz, v, 'Rahul Verma');
     const name4 = await nameOf(r1.convId);
     expect(name4 === 'Rahul Verma', 'bare name after the ask is kept', name4);
     expect((await leadsOf(r1.convId)).length === 0, 'a name alone is not a lead yet');
-    expect(/^MANDATORY/.test(nowLine(r4.rules)) && /mobile number/.test(nowLine(r4.rules)), 'msg #4: mobile (its own customAskAfter=4) is next', nowLine(r4.rules));
+    expect(/^REQUIRED DETAIL/.test(nowLine(r4.rules)) && /mobile number/.test(nowLine(r4.rules)), 'msg #4: mobile (its own customAskAfter=4) is next', nowLine(r4.rules));
     const r5 = await say(biz, v, '+91 98450 12345');
     const [lead5] = await leadsOf(r1.convId);
     expect(lead5?.phone === '9845012345', '+91 number saved as the 10-digit national number', lead5?.phone);
@@ -179,8 +179,8 @@ async function main() {
           const now = nowLine(r.rules);
           const tag = `${s.label} ${required ? 'mandatory' : 'optional'} ${known}`;
           if (known === 'neither') {
-            const ok = required ? /^MANDATORY/.test(now) && /their name/.test(now) : /^Answer the visitor's message fully first/.test(now) && /their name/.test(now);
-            expect(ok, `${tag}: asked ${required ? 'before answering' : 'after answering'}`, now);
+            const ok = required ? /^REQUIRED DETAIL/.test(now) && /their name/.test(now) : /^Answer the visitor's message fully first/.test(now) && /their name/.test(now);
+            expect(ok, `${tag}: asked after answering (${required ? 'required' : 'optional'})`, now);
           } else {
             expect(/no contact detail is due/.test(now) && /Already have/.test(r.rules), `${tag}: not asked again`, now);
           }
@@ -197,7 +197,7 @@ async function main() {
     ]);
     const v = visitor();
     const r1 = await say(biz, v, 'hello');
-    expect(/mobile number/.test(nowLine(r1.rules)) && /INTENT CHECK:.*their name BEFORE answering/.test(r1.rules), 'start mobile due now; intent name offered as a conditional (priority 1)', r1.rules.slice(r1.rules.indexOf('=== LEAD')));
+    expect(/mobile number/.test(nowLine(r1.rules)) && /INTENT CHECK:.*answer fully and then ask for their name at the end/.test(r1.rules), 'start mobile due now; intent name offered as a conditional (priority 1)', r1.rules.slice(r1.rules.indexOf('=== LEAD')));
     expect(!/Collect required contact info FIRST/.test(r1.rules), 'no generic "collect required contact info first" line');
     const leadBlocks = (r1.rules.match(/=== LEAD COLLECTION/g) || []).length;
     expect(leadBlocks === 1, 'exactly one lead-collection block in the final rules', leadBlocks);
@@ -207,7 +207,9 @@ async function main() {
     fake.script = null;
     expect(/INTENT CHECK/.test(r3.rules), 'msg with pricing intent: intent check present');
     const r4 = await say(biz, v, 'tell me more about the campus');
-    expect(/^MANDATORY/.test(nowLine(r4.rules)) && /their name/.test(nowLine(r4.rules)), 'once asked, the mandatory intent field stays pending', nowLine(r4.rules));
+    expect(/no contact detail is due/.test(nowLine(r4.rules)), 'asked in the previous reply → rests one reply', nowLine(r4.rules));
+    const r5 = await say(biz, v, 'and the hostel?');
+    expect(/^REQUIRED DETAIL/.test(nowLine(r5.rules)) && /their name/.test(nowLine(r5.rules)), 'once asked, the mandatory intent field stays pending (asked again)', nowLine(r5.rules));
   }
 
   // ═════════ 4. Optional At Start after mandatory; optional declined once → never again (items 8, 9a) ═════════
@@ -218,7 +220,7 @@ async function main() {
     ]);
     const v = visitor();
     const r1 = await say(biz, v, 'what courses do you have?');
-    expect(/their name/.test(nowLine(r1.rules)) && /^MANDATORY/.test(nowLine(r1.rules)), 'mandatory At Start name first');
+    expect(/their name/.test(nowLine(r1.rules)) && /^REQUIRED DETAIL/.test(nowLine(r1.rules)), 'mandatory At Start name first');
     const r2 = await say(biz, v, 'Asha');
     expect(/email address/.test(nowLine(r2.rules)) && /^Answer the visitor's message fully first/.test(nowLine(r2.rules)), 'then the optional At Start email, after answering (message #2)', nowLine(r2.rules));
     const r3 = await say(biz, v, 'no thanks');
@@ -233,17 +235,19 @@ async function main() {
     const biz = await seedBiz([field({ id: 'mobile', required: true, priority: 1, captureStrategy: 'start' })]);
     const v = visitor();
     const r1 = await say(biz, v, 'what are the fees?');
-    expect(/^MANDATORY/.test(nowLine(r1.rules)), 'mandatory mobile blocks at first');
+    expect(/^REQUIRED DETAIL/.test(nowLine(r1.rules)) && /^Here is the answer/.test(r1.text), 'mandatory mobile: the fee question is answered, then the number asked', [nowLine(r1.rules), r1.text]);
     const r2 = await say(biz, v, "no, I don't want to share my number");
-    expect(/^MANDATORY/.test(nowLine(r2.rules)) && /held back 1 time/.test(nowLine(r2.rules)), '1st refusal → re-ask once with a reason', nowLine(r2.rules));
-    const r3 = await say(biz, v, 'nahi');
-    expect(!/^MANDATORY/.test(nowLine(r3.rules)) && !/CONTACT DETAIL FIRST/.test(r3.rules), '2nd refusal → stops blocking, answers', nowLine(r3.rules));
-    const r4 = await say(biz, v, 'what about placements?');
-    expect(/ONE more time/.test(nowLine(r4.rules)), 're-asked once more later, after answering', nowLine(r4.rules));
+    expect(/no contact detail is due/.test(nowLine(r2.rules)) && /just declined/.test(r2.rules), '1st refusal → "no problem", not asked in that reply', nowLine(r2.rules));
+    const r3 = await say(biz, v, 'what about placements?');
+    expect(/^REQUIRED DETAIL/.test(nowLine(r3.rules)) && /haven't shared it yet/.test(nowLine(r3.rules)), '…asked again a reply later, with a reason', nowLine(r3.rules));
+    const r4 = await say(biz, v, 'nahi');
+    expect(/no contact detail is due/.test(nowLine(r4.rules)), '2nd refusal → not asked in that reply', nowLine(r4.rules));
+    const r5 = await say(biz, v, 'and the duration?');
+    expect(/ONE more time/.test(nowLine(r5.rules)), '…one last gentle ask later', nowLine(r5.rules));
     await say(biz, v, 'no');
-    const r6 = await say(biz, v, 'and the duration?');
-    const r7 = await say(biz, v, 'ok thanks');
-    expect(/no contact detail is due/.test(nowLine(r6.rules)) && /no contact detail is due/.test(nowLine(r7.rules)), 'never nagged again', [nowLine(r6.rules), nowLine(r7.rules)]);
+    const r7 = await say(biz, v, 'and exams?');
+    const r8 = await say(biz, v, 'ok thanks');
+    expect(/no contact detail is due/.test(nowLine(r7.rules)) && /no contact detail is due/.test(nowLine(r8.rules)), 'never nagged again', [nowLine(r7.rules), nowLine(r8.rules)]);
   }
 
   // ═════════ 6. Keywords: whole words, multi-word, Hindi; mandatory stays pending (item 10) ═════════
@@ -252,12 +256,13 @@ async function main() {
     const cases: Array<[string, boolean]> = [['is it priceless?', false], ['price?', true], ['explain the Admission   Process', true], ['फीस कितनी है?', true], ['I love the pricing page', false]];
     for (const [msg, due] of cases) {
       const r = await say(biz, visitor(), msg);
-      expect(due ? /^MANDATORY/.test(nowLine(r.rules)) : /no contact detail is due/.test(nowLine(r.rules)), `keyword "${msg}" → ${due ? 'ask' : 'no ask'}`, nowLine(r.rules));
+      expect(due ? /^REQUIRED DETAIL/.test(nowLine(r.rules)) : /no contact detail is due/.test(nowLine(r.rules)), `keyword "${msg}" → ${due ? 'ask' : 'no ask'}`, nowLine(r.rules));
     }
     const v = visitor();
     await say(biz, v, 'what is the price?');
-    const r2 = await say(biz, v, 'and the duration?');
-    expect(/^MANDATORY/.test(nowLine(r2.rules)), 'mandatory keyword field stays pending on the next message');
+    await say(biz, v, 'and the duration?');
+    const r3 = await say(biz, v, 'and the fees?');
+    expect(/^REQUIRED DETAIL/.test(nowLine(r3.rules)), 'mandatory keyword field stays pending (asked again after a one-reply rest)');
   }
 
   // ═════════ 7. Phone gate: dates / budgets / ids never trigger "invalid number" (items 1, 2) ═════════

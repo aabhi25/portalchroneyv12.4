@@ -495,8 +495,6 @@ export function preferredLanguageSentence(langName: string, source?: PreferredLa
 export interface StreamTurnOptions {
   /** Lead-collection block from services/leadCapture — the ONLY contact-collection rules this turn. */
   leadBlock?: string;
-  /** The lead block asks for a field BEFORE answering (mandatory field due now). */
-  leadBlocksAnswer?: boolean;
   /** The lead block asks (or may ask) for something this turn. */
   leadAsksNow?: boolean;
   /** "WHO YOU ARE" (services/chatContext/identity): the business's assistant, never "Chroney". */
@@ -1542,7 +1540,7 @@ ${extraFinalBlock.trim()}` : ''}`;
     
     // Only use fast-path when: no conversation history, nothing to ask for this turn, no OTP step,
     // no custom instructions, no language preference
-    const leadAsksNow = !!(turnOptions?.leadAsksNow || turnOptions?.leadBlocksAnswer);
+    const leadAsksNow = !!turnOptions?.leadAsksNow;
     const hasCustomInstructions = rawCustomInstructions && rawCustomInstructions.trim().length > 0;
     const hasLanguagePreference = preferredLanguage && preferredLanguage !== 'auto';
     const useGreetingFastPath = isSimpleEnglishGreeting &&
@@ -1805,7 +1803,7 @@ PRIORITY 3 — LEAD CAPTURE (CONTACT INFORMATION)
 
 **When — and whether — to ask for the visitor's name, phone or email is decided per message by the "LEAD COLLECTION (THIS TURN)" block in the FINAL RULES at the end.**
 
-- Follow that block exactly. If it says a detail is due before answering, ask for that ONE detail first; if it says to answer first, answer and then ask; if it says nothing is due, just answer and do not ask for contact details.
+- Follow that block exactly. Always answer the visitor's message first; if the block names a detail, ask for that ONE detail at the end of the reply; if it says nothing is due, just answer and do not ask for contact details.
 - Never ask for more than one contact detail in a message, and never ask again for anything listed there as already known or declined.
 - When there is no such block, do not gate answers behind contact details.
 
@@ -2010,7 +2008,6 @@ ${this.getJourneyGuidance()}`;
 
     // Lead collection rules for this turn come pre-computed (services/leadCapture resolver).
     const leadBlock = (turnOptions?.otpBlock ? '' : (turnOptions?.leadBlock || '')).trim();
-    const leadBlocksAnswer = !!turnOptions?.leadBlocksAnswer && !!leadBlock;
 
     let languageInstruction: string;
     let effectiveLanguage: string;
@@ -2188,9 +2185,7 @@ SCRIPT RULE (CRITICAL - check this before responding):
       ? '1. NATURAL RESPONSE: The user sent a dismissive or unclear message. Handle it naturally - acknowledge and offer to help when they\'re ready. Do NOT push for contact info.'
       : otpBlock
         ? '1. VERIFICATION STEP: follow the OTP VERIFICATION block at the very end — nothing else in this reply.'
-        : leadBlocksAnswer
-          ? '1. CONTACT DETAIL FIRST: the LEAD COLLECTION block at the end names the ONE detail to ask for before answering — ask for it and do not answer the question in this reply.'
-          : toolUsageInstruction;
+        : toolUsageInstruction;
 
     const isTutor = (systemContext || '').includes('K12 EDUCATION MODE');
     let finalOverride = turnOptions?.phoneCompact ? `🔒 FINAL RULES (HIGHEST PRIORITY) — this is a live PHONE CALL:
@@ -2198,7 +2193,7 @@ ${starterQAContext ? `
 🎯 GUIDANCE Q&A (ABSOLUTE PRIORITY #0 - OVERRIDE EVERYTHING):
 ${starterQAContext}
 ` : ''}
-${ragContextForOverride ? ragContextForOverride + '\n' : ''}${!leadBlocksAnswer && !otpBlock && preFetchedFaqSection ? preFetchedFaqSection + '\n' : ''}
+${ragContextForOverride ? ragContextForOverride + '\n' : ''}${!otpBlock && preFetchedFaqSection ? preFetchedFaqSection + '\n' : ''}
 ${firstRule.startsWith('1. TOOL USAGE') && !tools.some((t: any) => t?.function?.name === 'get_faqs') ? '1. Answer from the BUSINESS KNOWLEDGE above and what was said on this call.' : firstRule}
 
 ${turnOptions?.voiceStyleBlock?.includes('LANGUAGE OF THIS CALL') ? '' : languageSection}
@@ -2219,7 +2214,7 @@ ${promptOptions?.cacheFriendly ? `\n${this.getFunnelStageBlock(userMessageCount)
 🎯 GUIDANCE Q&A (ABSOLUTE PRIORITY #0 - OVERRIDE EVERYTHING):
 ${starterQAContext}
 ` : ''}
-${ragContextForOverride ? ragContextForOverride + '\n' : ''}${!leadBlocksAnswer && !otpBlock && preFetchedFaqSection ? preFetchedFaqSection + '\n' : ''}
+${ragContextForOverride ? ragContextForOverride + '\n' : ''}${!otpBlock && preFetchedFaqSection ? preFetchedFaqSection + '\n' : ''}
 ${firstRule}
 
 ${languageSection}

@@ -124,8 +124,8 @@ const plan = (config: any, opts: { n: number; msg?: string; known?: any; state?:
     for (const required of [true, false]) {
       const cfg = { fields: [F({ id: 'name', required, ...extra })] };
       const due = plan(cfg, { n: dueAt, msg });
-      expect(due.next?.id === 'name' && due.next.mode === (required ? 'block' : 'after_answer'),
-        `${label} ${required ? 'mandatory' : 'optional'}: due at msg #${dueAt} as ${required ? 'block' : 'after_answer'}`, due.next);
+      expect(due.next?.id === 'name' && due.next.mode === (required ? 'required' : 'after_answer'),
+        `${label} ${required ? 'mandatory' : 'optional'}: due at msg #${dueAt} as ${required ? 'required' : 'after_answer'}`, due.next);
       const saved = plan(cfg, { n: dueAt, msg, known: { name: 'Rahul' } });
       expect(saved.next === null && saved.collected.includes('name'), `${label} ${required ? 'mandatory' : 'optional'}: saved → not asked`);
       if (label !== 'start') {
@@ -138,7 +138,7 @@ const plan = (config: any, opts: { n: number; msg?: string; known?: any; state?:
   const cfg = { fields: [F({ id: 'name', required: true, captureStrategy: 'intent' })] };
   expect(plan(cfg, { n: 2, known: { name: 'Rahul' } }).next === null && plan(cfg, { n: 2, known: { name: 'Rahul' } }).intentOption === null, 'intent: name said in chat → not asked');
   const p = plan(cfg, { n: 2, msg: 'what are the fees?' });
-  expect(p.next === null && p.intentOption?.id === 'name' && p.intentOption.mode === 'block', 'intent mandatory → conditional block offer', p);
+  expect(p.next === null && p.intentOption?.id === 'name' && p.intentOption.mode === 'required', 'intent mandatory → conditional required offer', p);
   const legacy = plan({ fields: [F({ id: 'email', captureStrategy: 'end', captureKeywords: [] })] }, { n: 3 });
   expect(legacy.next?.id === 'email', "legacy 'end' with no keywords behaves like custom #3", legacy.next);
   expect(plan({ fields: [F({ id: 'email', captureStrategy: 'end', captureKeywords: [] })] }, { n: 2 }).next === null, "legacy 'end' with no keywords: not before message #3");
@@ -200,28 +200,39 @@ const plan = (config: any, opts: { n: number; msg?: string; known?: any; state?:
 
   const fieldsReq = lc.normalizeLeadFields({ fields: [F({ id: 'mobile', required: true, captureStrategy: 'start' })] });
   let m = lc.emptyLeadCaptureState();
-  const ask = (n: number) => { m = lc.applyAssistantReply(m, { n, replyText: 'May I have your mobile number?', fields: fieldsReq, collected: new Set(), plannedId: 'mobile', plannedMode: 'block' }); };
+  const ask = (n: number) => { m = lc.applyAssistantReply(m, { n, replyText: 'The fee is ₹2L. May I have your mobile number?', fields: fieldsReq, collected: new Set(), plannedId: 'mobile', plannedMode: 'required' }); };
   const reply = (n: number, text: string) => { m = lc.applyUserTurn(m, { n, userMessage: text, collected: new Set() }); return lc.resolveLeadCollection({ fields: fieldsReq, known: {}, state: m, userMessageCount: n, userMessage: text }); };
+  const first = lc.resolveLeadCollection({ fields: fieldsReq, known: {}, state: m, userMessageCount: 1, userMessage: 'what is the fee?' });
+  const firstBlock = lc.buildLeadTurnBlock(first);
+  expect(first.next?.mode === 'required' && /Answer the visitor's message fully first/.test(firstBlock) && /never hold back/.test(firstBlock) && !/before answering|Do not answer/i.test(firstBlock),
+    'mandatory: the answer comes first, the number is asked at the end (never "before answering")', firstBlock);
   ask(1);
-  let r = reply(2, "no, I don't want to share");
-  expect(r.next?.mode === 'block' && r.next.refusals === 1, 'mandatory: 1st refusal → still blocking (re-ask with a reason)', r.next);
-  ask(2);
-  r = reply(3, 'nahi');
-  expect(r.next === null || r.next.mode !== 'block', 'mandatory: 2nd refusal → stops blocking (answer the question)', r.next);
-  expect(r.next === null, '…and is not re-asked right away');
-  r = reply(4, 'what about placements?');
-  expect(r.next?.id === 'mobile' && r.next.mode === 'after_answer' && r.next.reason === 'retry_after_refusals', '…re-asked once more later, after answering', r.next);
-  ask(4);
-  r = reply(5, 'no');
-  const r9 = lc.resolveLeadCollection({ fields: fieldsReq, known: {}, state: m, userMessageCount: 9, userMessage: 'hmm' });
-  expect(r9.next === null && r9.stopped.some(s => s.id === 'mobile'), 'mandatory: never nagged again after the extra ask', r9);
+  let r = reply(2, 'and the duration?');
+  expect(r.next === null, 'mandatory: skipped ask → rests one reply (not every bubble)', r.next);
+  r = reply(3, 'placements?');
+  expect(r.next?.id === 'mobile' && r.next.mode === 'required' && r.next.refusals === 1, '…then asked again (keeps asking)', r.next);
+  ask(3);
+  r = reply(4, 'ok'); r = reply(5, 'and exams?');
+  expect(r.next?.id === 'mobile', '…and again after more skips — ignoring never stops it', r.next);
+  ask(5);
+  r = reply(6, "no, I don't want to share");
+  expect(r.next === null && /declined to share their mobile number/.test(lc.buildLeadTurnBlock(r)), 'mandatory: 1st "no" → say no problem, not asked in that reply', r.next);
+  r = reply(7, 'what about fees?');
+  expect(r.next?.mode === 'required', '…asked again a reply later', r.next);
+  ask(7);
+  r = reply(8, 'nahi');
+  r = reply(9, 'what about placements?');
+  r = reply(10, 'and exams?');
+  expect(r.next?.id === 'mobile' && r.next.mode === 'after_answer' && r.next.reason === 'retry_after_refusals', 'mandatory: 2nd "no" → one last gentle ask later', r.next);
+  ask(10);
+  r = reply(11, 'no');
+  const r15 = lc.resolveLeadCollection({ fields: fieldsReq, known: {}, state: m, userMessageCount: 15, userMessage: 'hmm' });
+  expect(r15.next === null && r15.stopped.some(s => s.id === 'mobile'), 'mandatory: never nagged again after the extra ask', r15);
 
-  // unrecognised phrasing of a blocking ask still counts (so refusals are capped)
+  // a generic question in the reply is not mistaken for the ask
   const fn = lc.normalizeLeadFields({ fields: [F({ id: 'name', required: true })] });
-  let q = lc.applyAssistantReply(lc.emptyLeadCaptureState(), { n: 1, replyText: 'Happy to help! And you are?', fields: fn, collected: new Set(), plannedId: 'name', plannedMode: 'block', blockAskId: 'name' });
-  expect(q.lastAsk?.fields.includes('name'), 'blocking ask with unusual phrasing is recorded', q.lastAsk);
-  q = lc.applyAssistantReply(lc.emptyLeadCaptureState(), { n: 1, replyText: 'The fee is ₹2L. Anything else?', fields: fn, collected: new Set(), plannedId: 'name', plannedMode: 'block', blockAskId: null });
-  expect(!q.lastAsk, 'an intent-only option is not recorded as asked from a generic question', q.lastAsk);
+  const q = lc.applyAssistantReply(lc.emptyLeadCaptureState(), { n: 1, replyText: 'The fee is ₹2L. Anything else?', fields: fn, collected: new Set(), plannedId: 'name', plannedMode: 'required' });
+  expect(!q.lastAsk, 'a reply without the ask is not recorded as asked', q.lastAsk);
 
   // applyUserTurn is idempotent per message number
   const again = lc.applyUserTurn(m, { n: 5, userMessage: 'no', collected: new Set() });
@@ -260,7 +271,7 @@ const plan = (config: any, opts: { n: number; msg?: string; known?: any; state?:
   const fields = lc.normalizeLeadFields({ fields: [F({ id: 'name', required: true, priority: 1 }), F({ id: 'email', required: false, priority: 2 })] });
   let st = lc.emptyLeadCaptureState();
   for (const n of [1, 2]) {
-    st = lc.applyAssistantReply(st, { n, replyText: 'May I have your name?', fields, collected: new Set(), plannedId: 'name', plannedMode: 'block' });
+    st = lc.applyAssistantReply(st, { n, replyText: 'May I have your name?', fields, collected: new Set(), plannedId: 'name', plannedMode: 'required' });
     st = lc.applyUserTurn(st, { n: n + 1, userMessage: 'no', collected: new Set() });
   }
   const p = lc.resolveLeadCollection({ fields, known: {}, state: st, userMessageCount: 3, userMessage: 'no' });
@@ -274,7 +285,7 @@ const plan = (config: any, opts: { n: number; msg?: string; known?: any; state?:
 {
   const p = plan({ fields: [F({ id: 'name', required: true }), F({ id: 'mobile', required: true, priority: 2 })] }, { n: 1 });
   const block = lc.buildLeadTurnBlock(p);
-  expect(/ONE contact detail/.test(block) && /MANDATORY — before answering, ask the visitor for their name/.test(block) && !/mobile number/.test(block.split('\n').find(l => l.startsWith('NOW')) || ''), 'block names exactly one field', block);
+  expect(/ONE contact detail/.test(block) && /Answer the visitor's message fully first.*ask for their name/.test(block) && !/mobile number/.test(block.split('\n').find(l => l.startsWith('NOW')) || ''), 'block names exactly one field', block);
   const none = lc.buildLeadTurnBlock(plan({ fields: [F({ id: 'name', captureStrategy: 'custom', customAskAfter: 5 })] }, { n: 1 }));
   expect(/no contact detail is due/.test(none), 'nothing due → explicit "do not ask"');
   expect(!/ASK FOR THEIR NAME FIRST/.test(block + none), 'the old "ASK FOR THEIR NAME FIRST" text never appears');

@@ -7,17 +7,20 @@
  *  - A field becomes due at the earliest turn its own timing allows (start / custom #N with the
  *    field's own customAskAfter / keyword hit / intent). A field that is not due yet never blocks a
  *    lower-priority field that is due.
- *  - Among due fields, mandatory ones (they block answering) go first, then optional ones (asked
- *    after answering); within each group the lowest priority number wins. One field per reply.
+ *  - The visitor's message is ALWAYS answered first; the one detail is asked at the end of the
+ *    reply. Among due fields, mandatory ones go first, then optional ones; within each group the
+ *    lowest priority number wins. One field per reply.
  *  - Intent fields are judged by the model: they are offered as a conditional instruction
  *    ("if this message shows <sensitivity> intent, ask X instead") whenever they would outrank
  *    the deterministic choice. Once a mandatory intent field has been asked it stays pending.
  *  - A mandatory keyword field stays pending after its keyword appears until given or refused.
  *  - Optional: never again after one refusal; at most OPTIONAL_MAX_ASKS asks; never in two
  *    consecutive replies (a soft ask the visitor ignored gets a turn of rest).
- *  - Mandatory: blocks until MANDATORY_REFUSAL_CAP refusals (explicit "no" or ignored asks), then
- *    the bot answers and re-asks after answering at most MANDATORY_ASKS_AFTER_CAP more time(s),
- *    at least MIN_GAP_AFTER_CAP visitor messages later.
+ *  - Mandatory: asked (after the answer) in every other reply until given — an ask the visitor
+ *    skips or declines rests one reply, then comes back. Only explicit refusals ("no") stop it:
+ *    after MANDATORY_REFUSAL_CAP of them it is re-asked at most MANDATORY_ASKS_AFTER_CAP more
+ *    time(s), at least MIN_GAP_AFTER_CAP visitor messages later. (Until 2026-12 a mandatory field
+ *    held the answer back — "share your number first" — and visitors left.)
  *  - Mobile + WhatsApp both enabled: they share the lead's phone. After the mobile number is known
  *    the bot asks once whether it is also on WhatsApp; "yes" (or a WhatsApp number) satisfies it.
  *  - A callback request ("call me back") makes the phone the field to ask (or, when already known,
@@ -33,7 +36,8 @@ import { describePhoneRule } from '../../../shared/validation/phone';
 
 export interface LeadKnown { name?: string | null; email?: string | null; phone?: string | null }
 
-export type AskMode = 'block' | 'after_answer';
+/** required: a mandatory field (asked after answering, keeps coming back); after_answer: optional. */
+export type AskMode = 'required' | 'after_answer';
 export type AskReason = 'start' | 'custom' | 'keyword' | 'intent' | 'callback' | 'retry_after_refusals' | 'whatsapp_confirm';
 
 export interface PlannedAsk {
@@ -138,7 +142,7 @@ export function resolveLeadCollection(input: ResolverInput): LeadPlan {
   const softAskIgnoredLastTurn = !!(lastAsk && lastAsk.at === n - 1 && lastAsk.mode === 'after_answer'
     && lastAsk.fields.some(id => !collected.has(id)));
 
-  const blocking: PlannedAsk[] = [];
+  const mandatory: PlannedAsk[] = [];
   const soft: PlannedAsk[] = [];
   const conditional: PlannedAsk[] = [];
 
@@ -150,7 +154,7 @@ export function resolveLeadCollection(input: ResolverInput): LeadPlan {
     if (!f.required) {
       if (fs.declines >= OPTIONAL_DECLINES_TO_STOP) { plan.stopped.push({ id: f.id, why: 'declined' }); continue; }
       if (fs.asked >= OPTIONAL_MAX_ASKS) { plan.stopped.push({ id: f.id, why: 'asked_enough' }); continue; }
-    } else if (refusals >= MANDATORY_REFUSAL_CAP) {
+    } else if (fs.declines >= MANDATORY_REFUSAL_CAP) {
       if (fs.asksAfterCap >= MANDATORY_ASKS_AFTER_CAP) { plan.stopped.push({ id: f.id, why: 'asked_enough' }); continue; }
       capped = true;
     }
@@ -173,7 +177,10 @@ export function resolveLeadCollection(input: ResolverInput): LeadPlan {
 
     let mode: AskMode;
     if (f.required && !capped) {
-      mode = 'block';
+      mode = 'required';
+      // Asked in the previous reply and not given (skipped or declined): rest one reply, then
+      // ask again — keeps asking without ending every single answer with the same request.
+      if (fs.lastAskedAt === n - 1) continue;
     } else {
       mode = 'after_answer';
       if (capped) {
@@ -193,12 +200,12 @@ export function resolveLeadCollection(input: ResolverInput): LeadPlan {
       ...(f.strategy === 'intent' ? { intensity: f.intentIntensity } : {}),
     };
     if (isConditional) conditional.push(ask);
-    else if (due) (mode === 'block' ? blocking : soft).push(ask);
+    else if (due) (mode === 'required' ? mandatory : soft).push(ask);
   }
 
   const byPrio = (a: PlannedAsk, b: PlannedAsk) => a.priority - b.priority;
-  blocking.sort(byPrio); soft.sort(byPrio); conditional.sort(byPrio);
-  plan.next = blocking[0] || soft[0] || null;
+  mandatory.sort(byPrio); soft.sort(byPrio); conditional.sort(byPrio);
+  plan.next = mandatory[0] || soft[0] || null;
 
   // Mobile known + WhatsApp enabled but unconfirmed → the WhatsApp ask is a yes/no confirmation.
   if (plan.next?.id === 'whatsapp' && has(known.phone) && state.whatsapp?.sameAsMobile !== false) {
@@ -206,14 +213,14 @@ export function resolveLeadCollection(input: ResolverInput): LeadPlan {
   }
 
   // Intent: offered when it would outrank the deterministic choice. While a mandatory field is
-  // blocking, an optional intent field is not offered (answering is on hold anyway).
+  // due, an optional intent field is not offered (the mandatory one goes first).
   for (const c of conditional) {
     if (!plan.next) { plan.intentOption = c; break; }
-    if (plan.next.mode === 'block') {
-      if (c.mode === 'block' && c.priority < plan.next.priority) { plan.intentOption = c; break; }
+    if (plan.next.mode === 'required') {
+      if (c.mode === 'required' && c.priority < plan.next.priority) { plan.intentOption = c; break; }
       continue;
     }
-    if (c.mode === 'block' || c.priority < plan.next.priority) { plan.intentOption = c; break; }
+    if (c.mode === 'required' || c.priority < plan.next.priority) { plan.intentOption = c; break; }
   }
   if (plan.intentOption?.id === 'whatsapp' && has(known.phone) && state.whatsapp?.sameAsMobile !== false) {
     plan.intentOption = { ...plan.intentOption, reason: 'whatsapp_confirm' };
@@ -247,11 +254,11 @@ function askSentence(a: PlannedAsk, knownPhone?: string | null): string {
     case 'retry_after_refusals':
       return `Answer the visitor's message fully first. Then, at the end, gently ask ONE more time for their ${a.label} (it helps the team follow up). If they decline again, accept it — never ask for it again.`;
   }
-  if (a.mode === 'block') {
+  if (a.mode === 'required') {
     const refusalNote = a.refusals > 0
-      ? ` They have held back ${a.refusals} time(s) already: acknowledge that, give one short reason it helps (e.g. so the team can share the exact details), and ask once more.`
-      : ` If they refuse or ask why, give one short reason it helps and ask once more.`;
-    return `MANDATORY — before answering, ask the visitor for their ${a.label}. Do not answer their question in this reply: acknowledge it briefly, ask for the ${a.label} only, and say you'll answer right after.${refusalNote}`;
+      ? ` They haven't shared it yet: add one short reason it helps (e.g. so the team can share the exact details for them) — friendly, no pressure.`
+      : ` If they ask why, give one short reason it helps.`;
+    return `REQUIRED DETAIL, ASKED AFTER THE ANSWER — Answer the visitor's message fully first; never hold back or shorten the answer to get the detail. Then, at the end of the same reply, ask for their ${a.label} (the business needs it to follow up).${refusalNote}`;
   }
   return `Answer the visitor's message fully first. Then, at the end, ask once (politely, it's optional) for their ${a.label}. If they decline, say no problem and move on.`;
 }
@@ -272,7 +279,7 @@ export function buildLeadTurnBlock(plan: LeadPlan, opts: { knownName?: string | 
   if (stopped.length) {
     lines.push(`Do NOT ask for: ${stopped.map(s => `${FIELD_LABEL[s.id]} (${s.why === 'declined' ? 'visitor declined' : 'already asked enough'})`).join(', ')}.`);
   }
-  if (plan.declinedNow.length && plan.next?.mode !== 'block') {
+  if (plan.declinedNow.length) {
     lines.push(`The visitor just declined to share their ${plan.declinedNow.map(id => FIELD_LABEL[id]).join('/')}: say "no problem" briefly and answer their earlier question — don't ask for it again now.`);
   }
   if (plan.callbackConfirm) {
@@ -288,8 +295,8 @@ export function buildLeadTurnBlock(plan: LeadPlan, opts: { knownName?: string | 
   }
   if (plan.intentOption && !opts.phoneRejected) {
     const o = plan.intentOption;
-    const then = o.mode === 'block'
-      ? `ask for their ${o.label} BEFORE answering (mandatory; one field only)`
+    const then = o.mode === 'required'
+      ? `answer fully and then ask for their ${o.label} at the end (needed to follow up; one field only)`
       : o.reason === 'whatsapp_confirm' ? `ask whether their saved mobile number is also on WhatsApp` : `answer fully and then politely ask for their ${o.label} (optional)`;
     lines.push(`INTENT CHECK: only if this message shows ${INTENT_DESCRIPTION[o.intensity || 'medium']}, ${then}${plan.next ? ' — instead of the NOW step' : ''}. Otherwise ignore this line.`);
   }

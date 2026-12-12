@@ -1859,10 +1859,9 @@ Response:`;
     const next = d.nextField as { label: string; mode: string } | null;
     const saved = Array.isArray(d.saved) && d.saved.length > 0;
     if (!saved && !next) return null;
-    if (next?.mode === 'block') {
-      return `Saved. Thank them briefly, then ask for their ${next.label} only — before answering their question (one detail, nothing else).`;
-    }
-    const tail = next ? ` Then, at the very end, you may ask once for their ${next.label} (optional).` : ' Do not ask for any other contact detail.';
+    const tail = next?.mode === 'required'
+      ? ` Then, at the very end, ask for their ${next.label} (needed to follow up; this one detail only).`
+      : next ? ` Then, at the very end, you may ask once for their ${next.label} (optional).` : ' Do not ask for any other contact detail.';
     if (originalQuestion) {
       return `Contact info saved. Briefly thank them and answer their original question: "${originalQuestion}".${tail}`;
     }
@@ -4585,7 +4584,6 @@ Do NOT mention tracking, delivery status, estimated arrival, or shipment updates
       const phoneTurn = context.phoneCall?.prepareTurn ? await timing.time('opener', () => context.phoneCall!.prepareTurn!()) : null;
       const turnOptions: StreamTurnOptions = {
         leadBlock: leadTurn?.block || undefined,
-        leadBlocksAnswer: leadTurn?.plan.next?.mode === 'block',
         leadAsksNow: !!(leadTurn?.plan.next || leadTurn?.plan.intentOption || leadTurn?.plan.callbackConfirm),
         otpBlock: otpTurnBlock || undefined,
         // AI Calling (A): a phone call gets the phone rules instead of the (student) voice style block
@@ -5546,10 +5544,7 @@ Do NOT mention tracking, delivery status, estimated arrival, or shipment updates
         const isRefusal = /^(no|nope|nah|not now|skip|later|no thanks|maybe later|not interested|i m good|i m okay|no need|pass)$/i.test(lowerUserMessage) || 
                          (lowerUserMessage.length < 20 && /\b(no|nope|skip|later|not now)\b/i.test(lowerUserMessage));
         
-        // A refusal while a MANDATORY field is still blocking (below the refusal cap) is handled by
-        // the model's re-ask; re-answering the pending question here would bypass the field.
-        const mandatoryStillBlocking = leadTurn?.plan.next?.mode === 'block';
-        if (isRefusal && !mandatoryStillBlocking) {
+        if (isRefusal) {
           // Check conversation history for pending question
           const history = conversationMemory.getConversationHistory(context.userId);
           const pendingQuestion = this.extractLastSubstantiveQuestion(history, userMessage);

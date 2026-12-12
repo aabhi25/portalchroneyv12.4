@@ -467,7 +467,8 @@ export type LeadAskMode = "block" | "after_answer" | "intent" | "fix_phone" | "n
 
 export interface LeadAskDecision {
   /**
-   * block: required field — ask before answering; after_answer: optional — answer, then ask;
+   * block: required field — answer first, then ask (the name is historical: nothing is held back);
+   * after_answer: optional — answer, then ask;
    * intent: ask only if the AI judges the message meets the field's sensitivity; fix_phone: the
    * number just sent fails the phone rule — ask once for a correct one; none: ask for nothing.
    */
@@ -589,9 +590,8 @@ function askBlock(d: LeadAskDecision, f: ChannelLeadField): string[] {
   if (d.mode === "block") {
     lines.push(
       `NEXT DETAIL TO ASK FOR: ${l} (required)`,
-      `- This detail is REQUIRED before you help further. Do NOT answer their question in this reply: acknowledge it in a few words, then ask for their ${l}.`,
-      `- Ask ONLY for their ${l} — one short, warm question. Never ask for two details at once.`,
-      `- As soon as they share it, thank them and answer their earlier question fully.`,
+      `- First answer the customer's message fully — never hold back or shorten the answer to get this detail.`,
+      `- Then, at the end of the same reply, ask for their ${l} (the business needs it to follow up). Ask ONLY for this one detail — never two at once.`,
     );
     if (d.attempt >= MAX_ASKS_REQUIRED) {
       lines.push(`- You already asked once and they haven't shared it. Briefly explain why it helps (so the team can follow up with the right details), then ask ONE more time. If they still decline, the conversation continues without it — do not argue.`);
@@ -619,7 +619,7 @@ function intentBlock(f: ChannelLeadField): string[] {
     sensitivityDescription(l, f.intentLevel),
     `- Judge the customer's CURRENT message against this threshold. Callback requests ("call me", "contact me") always count.`,
     f.required
-      ? `- If it meets the threshold: do NOT answer yet — ask for their ${l} first (only this detail), then answer once they share it.`
+      ? `- If it meets the threshold: answer fully, then at the end ask for their ${l} (required; only this detail).`
       : `- If it meets the threshold: answer fully, then at the end ask once for their ${l} (only this detail).`,
     `- If it does not meet the threshold: just answer and do not ask for any contact details.`,
   ];

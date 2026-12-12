@@ -1124,7 +1124,7 @@ Return JSON:
       const notes: string[] = [];
       if (savedFields.length) notes.push(`Noted: ${savedFields.map(labelOf).join(', ')}.`);
       if (rejected.length) notes.push(`Not saved: ${rejectedText}. Ask the visitor to re-enter only their ${labelOf(rejected[0].field)}.`);
-      else if (pendingNext) notes.push(`Next detail allowed now: ${pendingNext.label} (${pendingNext.mode === 'block' ? 'ask before answering' : 'optional — only after answering'}). Ask for nothing else.`);
+      else if (pendingNext) notes.push(`Next detail allowed now: ${pendingNext.label} (${pendingNext.mode === 'required' ? 'needed — ask after answering' : 'optional — only after answering'}). Ask for nothing else.`);
       else notes.push('No other contact detail is due now — do not ask for more.');
       return {
         success: true,
@@ -1175,7 +1175,7 @@ Return JSON:
     if (savedFields.length) parts.push(`Saved: ${savedFields.map(labelOf).join(', ')}.`);
     if (waNumber || waSame !== undefined) parts.push('WhatsApp details noted.');
     if (rejected.length) parts.push(`Not saved: ${rejectedText}. Ask the visitor to re-enter only their ${labelOf(rejected[0].field)}.`);
-    else if (nextField) parts.push(`Next detail allowed now: ${nextField.label} (${nextField.mode === 'block' ? 'ask before answering' : 'optional — only after answering'}). Ask for nothing else.`);
+    else if (nextField) parts.push(`Next detail allowed now: ${nextField.label} (${nextField.mode === 'required' ? 'needed — ask after answering' : 'optional — only after answering'}). Ask for nothing else.`);
     else parts.push('No other contact detail is due now — do not ask for more.');
 
     return {

@@ -137,7 +137,6 @@ export async function finalizeLeadTurn(turn: LeadTurn | null | undefined, replyT
         collected: collectedFields(turn.fields, known, s),
         plannedId: plan.next?.id ?? plan.intentOption?.id ?? null,
         plannedMode: plan.next?.mode ?? plan.intentOption?.mode ?? null,
-        blockAskId: plan.next?.mode === 'block' && !turn.phoneOverride ? plan.next.id : null,
         whatsappConfirm: plan.next?.reason === 'whatsapp_confirm' || plan.intentOption?.reason === 'whatsapp_confirm',
         phoneKnown: !!(known.phone && String(known.phone).trim()),
       });
