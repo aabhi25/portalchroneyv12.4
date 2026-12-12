@@ -5422,6 +5422,7 @@ export const whatsappNumberShares = pgTable("whatsapp_number_shares", {
   ownerAccountId: varchar("owner_account_id").notNull().references(() => businessAccounts.id, { onDelete: "cascade" }),
   linkedAccountId: varchar("linked_account_id").notNull().references(() => businessAccounts.id, { onDelete: "cascade" }),
   tag: varchar("tag", { length: 16 }).notNull(), // landing-page tag, e.g. "SYM-BBA" in "(SYM-BBA)"
+  linkMessage: text("link_message"), // text before the tag in the landing-page link; null = the default
   createdBy: varchar("created_by"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [

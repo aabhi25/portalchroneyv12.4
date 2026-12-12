@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
@@ -21,11 +22,15 @@ interface Candidate {
   sharesItsOwn: boolean;
 }
 
+interface LinkedAccount { businessAccountId: string; name: string; tag: string; linkMessage: string | null; landingPageLink: string | null }
+
 interface SharedNumberData {
   usesSharedNumber: boolean;
   ready: boolean;
   number: string | null;
-  linked: { businessAccountId: string; name: string; tag: string; landingPageLink: string | null }[];
+  defaultLinkMessage: string;
+  linkMessageMax: number;
+  linked: LinkedAccount[];
   candidates: Candidate[];
 }
 
@@ -52,6 +57,51 @@ export function CopyLinkButton({ link }: { link: string }) {
       {copied ? <Check className="h-3.5 w-3.5 mr-1" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
       {copied ? "Copied" : "Copy link"}
     </Button>
+  );
+}
+
+/** The message a linked account's landing-page link pre-fills: edit, save, or go back to the default. */
+function LinkMessageEditor({ linked, defaultMessage, max }: { linked: LinkedAccount; defaultMessage: string; max: number }) {
+  const { toast } = useToast();
+  const saved = linked.linkMessage ?? "";
+  const [draft, setDraft] = useState(saved);
+  const [lastSaved, setLastSaved] = useState(saved);
+  if (saved !== lastSaved) { setLastSaved(saved); setDraft(saved); }
+  const save = useMutation({
+    mutationFn: (linkMessage: string) =>
+      apiRequest("PATCH", `/api/whatsapp/shared-number/links/${linked.businessAccountId}`, { linkMessage }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/shared-number"] });
+      toast({ title: "Link message saved", description: "Copy the link again and update it on the landing pages." });
+    },
+    onError: (e: Error) => toast({ title: "Couldn't save the message", description: e.message, variant: "destructive" }),
+  });
+  const changed = draft.trim() !== saved.trim();
+  const shown = draft.trim() || defaultMessage;
+  return (
+    <div className="w-full space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={draft}
+          maxLength={max}
+          placeholder={defaultMessage}
+          aria-label={`Link message for ${linked.name}`}
+          className="h-8 max-w-md flex-1 text-sm"
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button size="sm" disabled={!changed || save.isPending} onClick={() => save.mutate(draft)}>
+          {save.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+          Save
+        </Button>
+        {saved && !changed && (
+          <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => save.mutate("")}>Use default</Button>
+        )}
+      </div>
+      <p className="text-xs text-gray-500">
+        The student's WhatsApp opens with: <span className="text-gray-700">"{shown} ({linked.tag})"</span>. The tag is added
+        for you and removed before the AI reads the message.
+      </p>
+    </div>
   );
 }
 
@@ -140,6 +190,7 @@ export function SharedNumberCard() {
                 >
                   <Trash2 className="h-4 w-4 text-gray-500" />
                 </Button>
+                <LinkMessageEditor linked={l} defaultMessage={data.defaultLinkMessage} max={data.linkMessageMax} />
               </div>
             ))}
           </div>

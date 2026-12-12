@@ -101,7 +101,7 @@ export async function sharedNumberSummary(accountId: string) {
       ownerName: owner?.name ?? "another account",
       number: owner?.number ?? null,
       tag: share.tag,
-      landingPageLink: landingPageLink(owner?.number, share.tag),
+      landingPageLink: landingPageLink(owner?.number, share.tag, share.linkMessage),
     };
   }
   const linked = await sharesOfOwner(accountId);
@@ -136,12 +136,24 @@ export function stripShareTag(text: string, tag: string): string {
 }
 
 export const LANDING_PAGE_MESSAGE = "Hi, I'd like to know more.";
+export const LINK_MESSAGE_MAX = 200;
+
+/**
+ * A landing-page message as typed in the Shared number card: one line, no tag of its own (the
+ * account's tag is always added at the end), at most LINK_MESSAGE_MAX characters. Empty → null
+ * (the default message).
+ */
+export function cleanLinkMessage(raw: unknown): string | null {
+  const text = String(raw ?? "").replace(TAG_RE, " ").replace(/\s+/g, " ").trim().slice(0, LINK_MESSAGE_MAX).trim();
+  return text || null;
+}
 
 /** The wa.me link a landing page's WhatsApp icon should open for this account. */
-export function landingPageLink(number: string | null | undefined, tag: string): string | null {
+export function landingPageLink(number: string | null | undefined, tag: string, message?: string | null): string | null {
   const digits = String(number || "").replace(/\D/g, "");
   if (digits.length < 8) return null;
-  return `https://wa.me/${digits}?text=${encodeURIComponent(`${LANDING_PAGE_MESSAGE} (${tag})`)}`;
+  const text = cleanLinkMessage(message) || LANDING_PAGE_MESSAGE;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(`${text} (${tag})`)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +302,16 @@ export async function linkAccount(ownerId: string, accountId: string, userId: st
     await db.update(businessAccounts).set({ whatsappEnabled: "true", updatedAt: new Date() }).where(eq(businessAccounts.id, accountId));
   }
   return { ...row, whatsappTurnedOn: !candidate.whatsappEnabled };
+}
+
+/** Sets the text before the tag in a linked account's landing-page link (null = the default). */
+export async function setShareLinkMessage(ownerId: string, accountId: string, message: unknown): Promise<WhatsappNumberShare | null> {
+  const [row] = await db.update(whatsappNumberShares)
+    .set({ linkMessage: cleanLinkMessage(message) })
+    .where(and(eq(whatsappNumberShares.ownerAccountId, ownerId), eq(whatsappNumberShares.linkedAccountId, accountId)))
+    .returning();
+  clearSharedNumberCache();
+  return row ?? null;
 }
 
 export async function unlinkAccount(ownerId: string, accountId: string): Promise<boolean> {

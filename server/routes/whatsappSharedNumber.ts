@@ -7,11 +7,14 @@ import { businessAccounts, whatsappSettings } from "@shared/schema";
 import { requireAuth } from "../auth";
 import { recordAuditEventSafely } from "../services/auditService";
 import {
+  LANDING_PAGE_MESSAGE,
+  LINK_MESSAGE_MAX,
   landingPageLink,
   linkAccount,
   linkCandidates,
   sharedOwnerOf,
   sharesOfOwner,
+  setShareLinkMessage,
   ShareError,
   unlinkAccount,
   unlinkAll,
@@ -48,11 +51,14 @@ router.get("/api/whatsapp/shared-number", requireAuth, async (req, res) => {
       usesSharedNumber: !!usesOwnerId,
       ready: !!(settings?.msg91AuthKey && settings.msg91IntegratedNumberId && settings.whatsappNumber),
       number: settings?.whatsappNumber || null,
+      defaultLinkMessage: LANDING_PAGE_MESSAGE,
+      linkMessageMax: LINK_MESSAGE_MAX,
       linked: shares.map((s) => ({
         businessAccountId: s.linkedAccountId,
         name: names.find((n) => n.id === s.linkedAccountId)?.name ?? s.linkedAccountId,
         tag: s.tag,
-        landingPageLink: landingPageLink(settings?.whatsappNumber, s.tag),
+        linkMessage: s.linkMessage ?? null,
+        landingPageLink: landingPageLink(settings?.whatsappNumber, s.tag, s.linkMessage),
         createdAt: s.createdAt,
       })),
       candidates: usesOwnerId ? [] : await linkCandidates(ownerId),
@@ -83,6 +89,31 @@ router.post("/api/whatsapp/shared-number/links", requireAuth, async (req, res) =
     if (error instanceof ShareError) return res.status(error.status).json({ error: error.message });
     console.error("[Shared WhatsApp number] link failed:", error?.message);
     res.status(500).json({ error: "Failed to link the account" });
+  }
+});
+
+/** The message a linked account's landing-page link pre-fills (empty = the default). */
+router.patch("/api/whatsapp/shared-number/links/:accountId", requireAuth, async (req, res) => {
+  try {
+    const ownerId = ownerAccount(req, res);
+    if (!ownerId) return;
+    const raw = req.body?.linkMessage;
+    if (raw != null && typeof raw !== "string") return res.status(400).json({ error: "The message must be text" });
+    const row = await setShareLinkMessage(ownerId, req.params.accountId, raw);
+    if (!row) return res.status(404).json({ error: "That account doesn't use this number" });
+    await recordAuditEventSafely(req, {
+      action: "whatsapp.shared_number.link_message",
+      outcome: "success",
+      resourceType: "business_account",
+      resourceId: req.params.accountId,
+      businessAccountId: ownerId,
+      metadata: { linkedAccountId: req.params.accountId, linkMessage: row.linkMessage },
+    });
+    const [settings] = await db.select({ number: whatsappSettings.whatsappNumber }).from(whatsappSettings).where(inArray(whatsappSettings.businessAccountId, [ownerId])).limit(1);
+    res.json({ ok: true, linkMessage: row.linkMessage, landingPageLink: landingPageLink(settings?.number, row.tag, row.linkMessage) });
+  } catch (error: any) {
+    console.error("[Shared WhatsApp number] link message failed:", error?.message);
+    res.status(500).json({ error: "Failed to save the message" });
   }
 });
 

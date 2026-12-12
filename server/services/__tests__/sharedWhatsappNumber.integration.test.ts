@@ -88,6 +88,24 @@ async function main() {
     expect(summary.role === "linked" && summary.landingPageLink?.startsWith("https://wa.me/919000000001?text=") && summary.landingPageLink.includes(encodeURIComponent(`(${shareB.tag})`)), "a linked account gets its landing-page link");
     expect((await shared.sharedNumberSummary(O)).role === "owner", "the owner is shown as sharing");
 
+    // Landing-page message: editable per linked account; the tag is always added at the end.
+    expect(summary.role === "linked" && decodeURIComponent(summary.landingPageLink!.split("?text=")[1]) === `Hi, I'd like to know more. (${shareB.tag})`, "no message set → the default text before the tag");
+    expect(shared.cleanLinkMessage("  Hi,   I want   MBA fee details  ") === "Hi, I want MBA fee details", "message: spaces tidied");
+    expect(shared.cleanLinkMessage("Hi (ABC-WXYZ) there") === "Hi there", "message: a typed tag is taken out (only the account's own tag routes)");
+    expect(shared.cleanLinkMessage("   ") === null && shared.cleanLinkMessage(null) === null, "message: empty → default");
+    expect(shared.cleanLinkMessage("x".repeat(500))!.length === shared.LINK_MESSAGE_MAX, "message: capped in length");
+    expect(await shared.setShareLinkMessage(O, C, "Hi") === null, "message: an account not on this number is refused");
+    const savedMsg = await shared.setShareLinkMessage(O, B, "Hi, I want MBA fee details");
+    expect(savedMsg?.linkMessage === "Hi, I want MBA fee details", "message saved");
+    const withMsg = await shared.sharedNumberSummary(B);
+    const prefilled = withMsg.role === "linked" ? decodeURIComponent(withMsg.landingPageLink!.split("?text=")[1]) : "";
+    expect(prefilled === `Hi, I want MBA fee details (${shareB.tag})`, "the link pre-fills the saved message + tag", prefilled);
+    const routedMsg = await shared.routeSharedInbound(O, "919811111111", prefilled);
+    expect(routedMsg?.accountId === B && routedMsg?.text === "Hi, I want MBA fee details", "a chat from that link still reaches the account, tag removed", routedMsg);
+    await shared.setShareLinkMessage(O, B, "");
+    const back = await shared.sharedNumberSummary(B);
+    expect(back.role === "linked" && back.landingPageLink!.includes(encodeURIComponent("Hi, I'd like to know more.")), "an empty message goes back to the default");
+
     // ── Routing incoming messages ───────────────────────────────────────────
     const phone = (n: number) => `9198765${String(n).padStart(5, "0")}`;
     const [handoff] = await db.insert(schema.whatsappHandoffs).values({
