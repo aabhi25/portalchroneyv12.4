@@ -3561,6 +3561,18 @@ function FlowBuilderSection() {
   const [showEditFlowDialog, setShowEditFlowDialog] = useState(false);
   const [showStepDialog, setShowStepDialog] = useState(false);
   const [editingStep, setEditingStep] = useState<WhatsappFlowStep | null>(null);
+  // Dealers & Stores is on: steps linked to it show the sheet's options, not their own saved list.
+  const { data: flowSettingsData } = useQuery<{ settings: WhatsappSettings }>({
+    queryKey: ["/api/whatsapp/settings"],
+    queryFn: async () => {
+      const res = await fetch("/api/whatsapp/settings", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch settings");
+      return res.json();
+    },
+  });
+  const storeSheetOn = (flowSettingsData?.settings as any)?.storeSheetEnabled === "true";
+  const fromStoreSheet = (step: { type?: string | null; options?: any } | null | undefined) =>
+    storeSheetOn && step?.type === "dropdown" && !!step?.options?.sheetLevel;
   const [editingFlow, setEditingFlow] = useState<WhatsappFlow | null>(null);
   const [newFlowName, setNewFlowName] = useState("");
   const [newFlowDescription, setNewFlowDescription] = useState("");
@@ -3588,15 +3600,18 @@ function FlowBuilderSection() {
   const [stepConditionalMappings, setStepConditionalMappings] = useState<{ key: string; items: { id: string; title: string; value: string; followUpPrompt?: string }[] }[]>([]);
   const [stepFallbackItems, setStepFallbackItems] = useState<{ id: string; title: string; value: string; followUpPrompt?: string }[]>([]);
   // What the open step would send over WhatsApp's limits (Save is blocked while any remain).
+  const editingFromSheet = stepType === "dropdown" && fromStoreSheet(editingStep);
   const draftStepProblems = useMemo(() => whatsappStepProblems({
     type: stepType,
     prompt: stepPrompt,
-    options: stepType === "buttons" ? { buttons: stepButtons }
+    // A step fed by Dealers & Stores: its own list isn't sent, so only the message is checked.
+    options: editingFromSheet ? null
+      : stepType === "buttons" ? { buttons: stepButtons }
       : stepType === "dropdown" && stepDependsOnFields.length > 0
         ? { conditionalOptions: Object.fromEntries(stepConditionalMappings.map((m, i) => [`${m.key}#${i}`, m.items])), fallbackOptions: stepFallbackItems }
         : stepType === "dropdown" ? { dropdownItems: stepDropdownItems }
           : null,
-  }), [stepType, stepPrompt, stepButtons, stepDropdownItems, stepDependsOnFields, stepConditionalMappings, stepFallbackItems]);
+  }), [stepType, stepPrompt, stepButtons, stepDropdownItems, stepDependsOnFields, stepConditionalMappings, stepFallbackItems, editingFromSheet]);
   const conditionalExcelInputRef = useRef<HTMLInputElement | null>(null);
   const [conditionalExcelPreview, setConditionalExcelPreview] = useState<{
     fileName: string;
@@ -3648,8 +3663,8 @@ function FlowBuilderSection() {
 
   // Saved steps already over WhatsApp's limits, for the warning above the steps.
   const stepsOverLimit = useMemo(() => (stepsData?.steps || [])
-    .map((step, index) => ({ step, index, problems: whatsappStepProblems(step) }))
-    .filter(o => o.problems.length > 0), [stepsData]);
+    .map((step, index) => ({ step, index, problems: whatsappStepProblems(fromStoreSheet(step) ? { ...step, options: null } : step) }))
+    .filter(o => o.problems.length > 0), [stepsData, storeSheetOn]);
 
   // Set-up that live chats showed going wrong (unrouted options, another university's name, a
   // counsellor option that just says goodbye, the default closing text, a start word like "hi").
@@ -4884,11 +4899,15 @@ function FlowBuilderSection() {
               <div className="space-y-3">
                 {(editingStep?.options as any)?.sheetLevel && (
                   <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-                    This step is linked to <strong>Dealers &amp; Stores</strong> ({(editingStep?.options as any).sheetLevel === "emi" ? "EMI scheme" : (editingStep?.options as any).sheetLevel}).
-                    While that sheet is switched on, customers see options from the sheet and the list below is not used.{" "}
+                    This step is linked to <strong>Dealers &amp; Stores</strong> ({(editingStep?.options as any).sheetLevel === "emi" ? "EMI scheme" : (editingStep?.options as any).sheetLevel}).{" "}
+                    {editingFromSheet
+                      ? "Customers see the options from that sheet, so they are added, renamed and shortened there, not here."
+                      : "While that sheet is switched on, customers see options from the sheet and the list below is not used."}{" "}
                     <button type="button" className="underline font-medium" onClick={() => setLocation("/admin/whatsapp-dealers-stores")}>Open Dealers &amp; Stores</button>
                   </div>
                 )}
+                {/* The step's own list, kept for when the sheet is switched off (hidden while it's on). */}
+                {!editingFromSheet && (<>
                 {/* Static dropdown items — hidden when dependent mode is on */}
                 {stepDependsOnFields.length === 0 && (
                   <>
@@ -5434,6 +5453,7 @@ function FlowBuilderSection() {
                     </div>
                   </div>
                 )}
+                </>)}
               </div>
             )}
 
