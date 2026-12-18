@@ -127,8 +127,10 @@ export function chatOnOtherSite(account: EmbedFields): boolean {
 }
 
 /** "Chat on jaro.in · today +2 more" under the account name; the full list on hover. */
-export function ChatSeenOn({ account }: { account: EmbedFields }) {
-  const hosts = account.embedHosts ?? [];
+export function ChatSeenOn({ account, showFirst }: { account: EmbedFields; showFirst?: string }) {
+  // showFirst: the site being searched for, shown as the main one when the chat was seen there.
+  const seen = account.embedHosts ?? [];
+  const hosts = showFirst ? [...seen.filter((h) => h.host === showFirst), ...seen.filter((h) => h.host !== showFirst)] : seen;
   const total = account.embedHostCount ?? hosts.length;
   if (hosts.length === 0) {
     if (!account.chroneyEnabled) return null;

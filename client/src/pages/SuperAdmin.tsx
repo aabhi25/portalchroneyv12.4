@@ -544,6 +544,15 @@ export default function SuperAdmin({ accountId, tab }: { accountId?: string; tab
     }
     return listFilter === "all" || accountActivity(business).state === listFilter;
   });
+  // While searching, accounts whose chat was really seen on the searched site come first (most
+  // recently seen first), then accounts whose chat was seen anywhere, then the rest in list order.
+  const seenOnQuery = (business: BusinessAccountDto) =>
+    query ? (business.embedHosts ?? []).find((h) => onQuerySite(h.host) || (!!queryText && h.host.includes(queryText))) : undefined;
+  if (query) {
+    const rank = (business: BusinessAccountDto) => (seenOnQuery(business) ? 0 : (business.embedHosts?.length ? 1 : 2));
+    visibleAccounts.sort((a, b) => rank(a) - rank(b)
+      || (seenOnQuery(b)?.lastSeenAt ?? "").localeCompare(seenOnQuery(a)?.lastSeenAt ?? ""));
+  }
 
   return (
     <>
@@ -1146,7 +1155,7 @@ export default function SuperAdmin({ accountId, tab }: { accountId?: string; tab
                               <span className="truncate font-semibold text-gray-900">{business.name}</span>
                             </div>
                             {business.website && <div className="truncate text-xs text-gray-500">{domainOf(business.website)}</div>}
-                            <ChatSeenOn account={business} />
+                            <ChatSeenOn account={business} showFirst={seenOnQuery(business)?.host} />
                           </div>
                         </TableCell>
                         <TableCell>
