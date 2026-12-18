@@ -2706,6 +2706,24 @@
           font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
         }
         
+        /* The pill is one "Open chat" button: its typing-box look never takes the pointer or focus */
+        #hichroney-widget-button.pill-style,
+        #hichroney-widget-button.pill-style * {
+          cursor: pointer !important;
+          -webkit-user-select: none !important;
+          user-select: none !important;
+          -webkit-tap-highlight-color: transparent;
+        }
+        #hichroney-widget-button.pill-style #hichroney-pill-input {
+          pointer-events: none !important;
+          caret-color: transparent !important;
+        }
+        #hichroney-widget-button.pill-style:focus { outline: none; }
+        #hichroney-widget-button.pill-style:focus-visible {
+          outline: 3px solid #2563eb !important;
+          outline-offset: 3px !important;
+        }
+
         /* Send button styling */
         #hichroney-pill-send-btn {
           flex-shrink: 0 !important;
@@ -3416,21 +3434,26 @@
                 <span id="hichroney-animated-placeholder" class="pill-animated-placeholder">
                   <span class="placeholder-text"></span><span class="typing-cursor"></span>
                 </span>
+                <!-- Looks like a typing box but is not one: the whole pill is one "Open chat" button. -->
                 <textarea 
                   id="hichroney-pill-input"
                   placeholder=""
                   rows="1"
+                  readonly
+                  tabindex="-1"
+                  inputmode="none"
+                  aria-hidden="true"
                 ></textarea>
-                <button 
+                <span 
                   id="hichroney-pill-send-btn"
                   class="pill-arrow-button"
-                  aria-label="Send message"
+                  aria-hidden="true"
                 >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="margin-top: -1px;">
                   <line x1="12" y1="19" x2="12" y2="5"></line>
                   <polyline points="5 12 12 5 19 12"></polyline>
                 </svg>
-              </button>
+              </span>
             </div>
           </div>
           <div class="pill-state--close" style="display: none;">
@@ -3467,39 +3490,8 @@
         `;
       };
       
-      // Function to handle sending messages from pill input
-      // Auto-resize textarea based on content
-      const autosizeTextarea = (textarea) => {
-        if (!textarea) return;
-        
-        // Reset height to auto to get the correct scrollHeight
-        textarea.style.height = 'auto';
-        
-        // Set height to scrollHeight (content height)
-        const newHeight = Math.min(textarea.scrollHeight, 48); // Max 48px (~2 lines)
-        textarea.style.height = newHeight + 'px';
-        
-        // Enable scrolling if content exceeds max height
-        if (textarea.scrollHeight > 48) {
-          textarea.style.overflowY = 'auto';
-        } else {
-          textarea.style.overflowY = 'hidden';
-        }
-      };
-
-      const handlePillSendMessage = () => {
-        console.log('[Hi Chroney Pill] Button clicked! isOpen:', isOpen);
-        
-        const pillInput = document.getElementById('hichroney-pill-input');
-        if (!pillInput) {
-          console.log('[Hi Chroney Pill] No input found!');
-          return;
-        }
-        
-        const message = pillInput.value.trim();
-        console.log('[Hi Chroney Pill] Message:', message);
-        
-        // Always open chat when button is clicked - even if already "open" in partial mode
+      // Opens the full chat from the pill (also from partial mode).
+      const openChatFromPill = () => {
         if (!isOpen || isPartialMode) {
           console.log('[Hi Chroney Pill] Opening full chat view... (was open:', isOpen, 'partial:', isPartialMode, ')');
           isOpen = true;
@@ -3577,23 +3569,6 @@
               }, 300);
             }
           }
-        } else {
-          console.log('[Hi Chroney Pill] Chat already fully open');
-        }
-        
-        // Only send message if there's content
-        if (message) {
-          console.log('[Hi Chroney Pill] Sending message:', message);
-          
-          sendMessageToIframe({
-            type: 'SEND_MESSAGE',
-            message: message,
-            visitorSessionId: window.VisitorSession?.sessionId || null
-          });
-          
-          // Clear input and reset height
-          pillInput.value = '';
-          autosizeTextarea(pillInput);
         }
       };
       
@@ -3688,18 +3663,9 @@
                 // Form journey is active - disable the input field
                 const pillInput = document.getElementById('hichroney-pill-input');
                 if (pillInput) {
-                  // Read-only and click-through, not disabled: browsers drop clicks on a disabled
-                  // box, so the white part of the pill did nothing. Now a click anywhere on the
-                  // pill reaches the button and opens the chat.
-                  pillInput.readOnly = true;
-                  pillInput.tabIndex = -1;
-                  pillInput.style.cursor = 'pointer';
-                  pillInput.style.pointerEvents = 'none';
-                  const inputBox = pillInput.closest('.pill-input-container');
-                  if (inputBox) inputBox.style.cursor = 'pointer';
-                  // Mark that form journey is active so click handler knows to open chat
+                  // The pill already opens the chat wherever it is clicked; a form journey only
+                  // changes the hint text.
                   pillInput.dataset.formJourneyActive = 'true';
-                  console.log('[Hi Chroney Pill] Form journey active - input disabled');
                   
                   // Hide the send button since input is disabled
                   const sendBtn = document.getElementById('hichroney-pill-send-btn');
@@ -3733,111 +3699,26 @@
         // Start animated placeholder after DOM is ready
         setTimeout(startAnimatedPlaceholder, 100);
         
-        // Use event delegation on the button container (persists through innerHTML updates)
-        button.addEventListener('click', (e) => {
-          console.log('[Hi Chroney] Click event on:', e.target.id || e.target.tagName);
-          
-          // Check if click is on send button or its children (SVG/path)
-          const target = e.target;
-          const sendBtn = target.closest('#hichroney-pill-send-btn');
-          
-          if (sendBtn || target.id === 'hichroney-pill-send-btn') {
-            console.log('[Hi Chroney] Send button detected!');
-            e.stopPropagation();
-            e.preventDefault();
-            handlePillSendMessage();
-            return;
-          }
-          
-          // Prevent clicks on input from bubbling (unless form journey is active - then let it open chat)
-          const input = target.closest('#hichroney-pill-input');
-          if (input || target.id === 'hichroney-pill-input') {
-            const pillInput = document.getElementById('hichroney-pill-input');
-            // If form journey is active, don't stop propagation - let click open the chat
-            if (pillInput && pillInput.dataset.formJourneyActive === 'true') {
-              console.log('[Hi Chroney] Form journey active - letting click open chat');
-              // Don't return or stop propagation - let handlePillAvatarClick handle it
-            } else {
-              e.stopPropagation();
-              return;
-            }
-          }
-        }, true); // Use capture phase to catch events before they're stopped
-        
-        // Handle Enter key on input
-        // Handle Enter key (submit) vs Shift+Enter (new line)
+        // The whole pill is one "Open chat" button: avatar, the box that looks like a typing box,
+        // the arrow and the edges all open the chat (see the click handler below). Nothing on it
+        // takes typing focus, so no phone keyboard pops up from the pill.
+        button.setAttribute('role', 'button');
+        button.setAttribute('tabindex', '0');
+        button.setAttribute('aria-label', 'Open chat');
         button.addEventListener('keydown', (e) => {
-          const target = e.target;
-          const input = target.closest('#hichroney-pill-input');
-          
-          if ((input || target.id === 'hichroney-pill-input') && e.key === 'Enter') {
-            if (e.shiftKey) {
-              // Shift+Enter: Allow new line (default textarea behavior)
-              return;
-            } else {
-              // Enter alone: Submit message
-              console.log('[Hi Chroney] Enter key pressed in input');
-              e.preventDefault();
-              e.stopPropagation();
-              handlePillSendMessage();
-            }
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            button.click();
           }
-        }, true); // Use capture phase
+        });
         
-        // Auto-resize textarea on input
-        button.addEventListener('input', (e) => {
-          const target = e.target;
-          if (target.id === 'hichroney-pill-input') {
-            autosizeTextarea(target);
-          }
-        }, true);
-        
-        // Mobile: Hide nudge and expand button on touch/focus for better UX
-        button.addEventListener('touchstart', (e) => {
-          const input = e.target.closest('#hichroney-pill-input');
-          const inputContainer = e.target.closest('.pill-input-container');
-          if (input || e.target.id === 'hichroney-pill-input' || inputContainer) {
-            // Hide proactive nudge immediately on touch to prevent blocking
-            const nudge = document.getElementById('hichroney-proactive-nudge');
-            if (nudge && nudge.parentNode) {
-              nudge.parentNode.removeChild(nudge);
-            }
+        // Phones: hide the proactive nudge as soon as the pill is touched so it can't block the tap
+        button.addEventListener('touchstart', () => {
+          const nudge = document.getElementById('hichroney-proactive-nudge');
+          if (nudge && nudge.parentNode) {
+            nudge.parentNode.removeChild(nudge);
           }
         }, { passive: true, capture: true });
-        
-        // Mobile: Expand button on input focus for better UX
-        button.addEventListener('focus', (e) => {
-          const input = e.target.closest('#hichroney-pill-input');
-          if (input || e.target.id === 'hichroney-pill-input') {
-            const isMobile = window.innerWidth <= 480;
-            if (isMobile) {
-              button.classList.add('pill-expanded');
-              // Hide proactive nudge immediately when input is focused on mobile
-              const nudge = document.getElementById('hichroney-proactive-nudge');
-              if (nudge && nudge.parentNode) {
-                nudge.parentNode.removeChild(nudge);
-              }
-            }
-          }
-        }, true);
-        
-        // Mobile: Collapse button on input blur
-        button.addEventListener('blur', (e) => {
-          const input = e.target.closest('#hichroney-pill-input');
-          if (input || e.target.id === 'hichroney-pill-input') {
-            const isMobile = window.innerWidth <= 480;
-            if (isMobile) {
-              // Add delay to prevent blur from interfering with send button click
-              setTimeout(() => {
-                // Only collapse if send button wasn't clicked
-                const sendBtn = document.getElementById('hichroney-pill-send-btn');
-                if (sendBtn && !sendBtn.matches(':active')) {
-                  button.classList.remove('pill-expanded');
-                }
-              }, 150); // Small delay to allow click event to fire first
-            }
-          }
-        }, true);
       }
 
 
@@ -4074,10 +3955,7 @@
       let widgetStartersContainer = null;
       
       button.addEventListener('click', (ev) => {
-        // For pill style with input, clicks should only close (not toggle)
-        // Opening happens when user sends a message
         if (buttonStyle === 'pill') {
-          // Only handle close action for pill style
           if (isOpen) {
             // For proactive guidance pages, don't allow closing via button
             if (HiChroneyWidget.config.proactiveGuidanceActive === true) {
@@ -4115,19 +3993,8 @@
               lockBodyScroll(false); // Unlock parent page scroll
             }
           } else {
-            // Pill is closed. A form journey: a click anywhere opens the chat. Otherwise a click on
-            // the typing box is for typing; anywhere else on the pill (avatar, edges) opens the chat.
-            const pillInput = document.getElementById('hichroney-pill-input');
-            const clicked = ev && ev.target;
-            const onTypingBox = !!(clicked && clicked.closest && clicked.closest('.pill-input-container'));
-            if (pillInput && pillInput.dataset.formJourneyActive === 'true') {
-              console.log('[Hi Chroney Pill] Form journey active - opening chat on click');
-              handlePillSendMessage(); // This opens the chat (and won't send message since input is empty)
-            } else if (!onTypingBox) {
-              handlePillSendMessage(); // opens the chat; sends what was typed, if anything
-            } else if (pillInput) {
-              pillInput.focus();
-            }
+            // Pill is closed: a click anywhere on it (typing-box look, avatar, arrow, edges) opens the chat.
+            openChatFromPill();
           }
           return;
         }

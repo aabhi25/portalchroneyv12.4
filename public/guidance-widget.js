@@ -73,71 +73,32 @@
         document.head.appendChild(styleEl);
       }
       
-      launcher.innerHTML = '<div style="display:flex;align-items:center;width:100%;height:100%;padding:0 4px;gap:4px;box-sizing:border-box;"><div style="flex-shrink:0;">' + avatarHtml + '</div><div id="hichroney-pill-input-container" style="flex:1;min-width:0;background:white;border-radius:21px;display:flex;align-items:center;padding:0 6px 0 12px;height:42px;box-sizing:border-box;border:2px solid rgba(255,255,255,0.5);position:relative;"><input type="text" id="hichroney-pill-input" style="flex:1;min-width:0;font-size:14px;font-weight:400;color:#374151;background:transparent;border:none;outline:none;padding:0;position:relative;"/><div id="hichroney-placeholder-wrapper" style="position:absolute;left:12px;right:44px;pointer-events:none;display:flex;align-items:center;top:50%;transform:translateY(-50%);"><span id="hichroney-animated-placeholder" class="typing-complete" style="font-size:14px;font-weight:400;color:#9ca3af;">How can I help?</span></div><button id="hichroney-pill-send-btn" style="flex-shrink:0;width:32px;height:32px;border-radius:50%;background:#000;display:flex;align-items:center;justify-content:center;border:none;cursor:pointer;padding:0;margin-left:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg></button></div></div>';
+      launcher.innerHTML = '<div style="display:flex;align-items:center;width:100%;height:100%;padding:0 4px;gap:4px;box-sizing:border-box;"><div style="flex-shrink:0;">' + avatarHtml + '</div><div id="hichroney-pill-input-container" style="flex:1;min-width:0;background:white;border-radius:21px;display:flex;align-items:center;padding:0 6px 0 12px;height:42px;box-sizing:border-box;border:2px solid rgba(255,255,255,0.5);position:relative;"><input type="text" id="hichroney-pill-input" readonly tabindex="-1" inputmode="none" aria-hidden="true" style="flex:1;min-width:0;font-size:14px;font-weight:400;color:#374151;background:transparent;border:none;outline:none;padding:0;position:relative;pointer-events:none;caret-color:transparent;"/><div id="hichroney-placeholder-wrapper" style="position:absolute;left:12px;right:44px;pointer-events:none;display:flex;align-items:center;top:50%;transform:translateY(-50%);"><span id="hichroney-animated-placeholder" class="typing-complete" style="font-size:14px;font-weight:400;color:#9ca3af;">How can I help?</span></div><span id="hichroney-pill-send-btn" aria-hidden="true" style="flex-shrink:0;width:32px;height:32px;border-radius:50%;background:#000;display:flex;align-items:center;justify-content:center;border:none;cursor:pointer;padding:0;margin-left:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg></span></div></div>';
       
       launcher.style.cssText = 'position:fixed;bottom:20px;right:20px;width:' + width + ';height:' + height + ';border-radius:' + borderRadius + ';background:linear-gradient(135deg,' + chatColor + ',' + chatColorEnd + ');display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 20px rgba(0,0,0,0.25);z-index:9999;transition:transform 0.2s ease,box-shadow 0.2s ease;border:1px solid rgba(255,255,255,0.3);';
       
       document.body.appendChild(launcher);
       
-      var pillInput = document.getElementById('hichroney-pill-input');
-      var pillSendBtn = document.getElementById('hichroney-pill-send-btn');
-      var placeholderWrapper = document.getElementById('hichroney-placeholder-wrapper');
-      
-      function openChatWithMessage(message) {
+      // The pill only looks like a typing box: a click anywhere on it opens the chat, and
+      // nothing on it takes typing focus (no phone keyboard). Keyboard users: Tab, then Enter/Space.
+      launcher.setAttribute('role', 'button');
+      launcher.setAttribute('tabindex', '0');
+      launcher.setAttribute('aria-label', 'Open chat');
+      launcher.style.userSelect = 'none';
+      launcher.style.webkitUserSelect = 'none';
+      launcher.onclick = function() {
         var iframe = document.getElementById(iframeId);
         var voiceOrb = document.getElementById(voiceOrbId);
         if (iframe) {
           iframe.style.display = 'block';
           launcher.style.display = 'none';
           if (voiceOrb) voiceOrb.style.display = 'none';
-          if (message) {
-            setTimeout(function() {
-              iframe.contentWindow.postMessage({ type: 'INITIAL_MESSAGE', message: message }, '*');
-            }, 500);
-          }
         }
-      }
-      
-      if (pillInput) {
-        pillInput.onclick = function(e) { e.stopPropagation(); };
-        pillInput.oninput = function() {
-          if (placeholderWrapper) {
-            placeholderWrapper.style.display = pillInput.value ? 'none' : 'flex';
-          }
-        };
-        pillInput.onkeydown = function(e) {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            var message = pillInput.value.trim();
-            openChatWithMessage(message);
-            pillInput.value = '';
-            if (placeholderWrapper) placeholderWrapper.style.display = 'flex';
-          }
-        };
-      }
-      
-      if (pillSendBtn) {
-        pillSendBtn.onclick = function(e) {
-          e.stopPropagation();
-          var message = pillInput ? pillInput.value.trim() : '';
-          openChatWithMessage(message);
-          if (pillInput) {
-            pillInput.value = '';
-            if (placeholderWrapper) placeholderWrapper.style.display = 'flex';
-          }
-        };
-      }
-      
-      launcher.onclick = function(e) {
-        var target = e.target;
-        if (!target.closest('#hichroney-pill-input-container')) {
-          var iframe = document.getElementById(iframeId);
-          var voiceOrb = document.getElementById(voiceOrbId);
-          if (iframe) {
-            iframe.style.display = 'block';
-            launcher.style.display = 'none';
-            if (voiceOrb) voiceOrb.style.display = 'none';
-          }
+      };
+      launcher.onkeydown = function(e) {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          launcher.click();
         }
       };
     } else {
