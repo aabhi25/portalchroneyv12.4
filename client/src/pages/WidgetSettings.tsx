@@ -3019,9 +3019,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                               { label: "Proactive bubble", icon: MessageCircle, on: proactiveNudgeEnabled, set: setProactiveNudgeEnabled,
                                 when: messageNudgeEnabled
                                   ? "Paused while Message nudges is on"
-                                  : `Next to the chat button, ${proactiveNudgeDelay}s after a visitor starts browsing · once per visit` },
+                                  : `Next to the chat button, ${proactiveNudgeDelay}s after a visitor starts browsing · repeats until they open the chat` },
                               { label: "Message nudges", icon: MessageSquareText, on: messageNudgeEnabled, set: setMessageNudgeEnabled,
-                                when: "Above the chat button, and they continue in the chat · once per visit" },
+                                when: "Above the chat button, and they continue in the chat · repeats until they open the chat" },
                               { label: "Center banner", icon: Sparkles, on: centerBannerEnabled, set: setCenterBannerEnabled,
                                 when: `Middle of the page, ${centerBannerDelay}s after the page opens` },
                               { label: "Re-engagement banner", icon: RefreshCw, on: reengagementBannerEnabled, set: setReengagementBannerEnabled,
@@ -3272,20 +3272,12 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                   </div>
                                 </div>
 
-                                {/* Show on every page toggle */}
-                                <div className="flex items-center justify-between py-3 px-4 bg-gray-50 rounded-lg border border-gray-200">
-                                  <div>
-                                    <span className="text-sm font-medium text-gray-700">Show on every page</span>
-                                    <p className="text-xs text-gray-500 mt-0.5">
-                                      {proactiveNudgeRepeat 
-                                        ? "Pop-up shows on each new page" 
-                                        : "Once per session"}
-                                    </p>
-                                  </div>
-                                  <Switch
-                                    checked={proactiveNudgeRepeat}
-                                    onCheckedChange={setProactiveNudgeRepeat}
-                                  />
+                                {/* How often: fixed - the bubble keeps coming back until the chat is opened */}
+                                <div className="py-3 px-4 bg-gray-50 rounded-lg border border-gray-200">
+                                  <span className="text-sm font-medium text-gray-700">Keeps popping up</span>
+                                  <p className="text-xs text-gray-500 mt-0.5">
+                                    On every page, with a click sound and a red count on the chat button, until the visitor opens the chat. ✕ hides it for 45 seconds.
+                                  </p>
                                 </div>
 
                                 {/* Popup Colors */}

@@ -3033,7 +3033,7 @@
         const visible = iframe.style.display !== 'none' && getComputedStyle(iframe).display !== 'none';
         if (!force && visible === lastReportedVisibility) return;
         lastReportedVisibility = visible;
-        if (visible && HiChroneyWidget._endMessageNudges) HiChroneyWidget._endMessageNudges();
+        if (visible && HiChroneyWidget._stopAllNudges) HiChroneyWidget._stopAllNudges();
         try {
           if (iframe.contentWindow) iframe.contentWindow.postMessage({ type: 'HICHRONEY_WIDGET_VISIBILITY', visible }, '*');
         } catch (e) {}
@@ -4409,19 +4409,108 @@
       let proactiveNudgeTimers = [];
       let proactiveNudgeShown = false;
       let currentMessageIndex = 0;
-      let closedMessageIndices = new Set(); // Track which messages have been closed by user
       let nudgeSequenceStopped = false; // Stop entire sequence when user engages with chat
-      const proactiveNudgeSessionKey = `hichroney-nudge-shown-${this.config.businessAccountId}`;
-      const proactiveNudgeDismissedKey = `hichroney-nudge-dismissed-${this.config.businessAccountId}`;
-      const shouldRepeatNudge = this.config.proactiveNudgeRepeat === 'true';
 
-      // Closed with ✕: don't show the bubble again for a day.
-      const dismissedRecently = (() => {
-        try {
-          const at = parseInt(localStorage.getItem(proactiveNudgeDismissedKey) || '0', 10);
-          return at > 0 && Date.now() - at < 24 * 60 * 60 * 1000;
-        } catch (e) { return false; }
+      // Nudges keep popping up, on every page, until the visitor opens the chat. Closing a bubble
+      // with ✕ only gives a longer break. Once the chat has been opened, no more nudges this visit.
+      const NUDGE_REPEAT_GAP_SEC = 15;        // between bubbles once every message has been shown
+      const NUDGE_PAUSE_AFTER_CLOSE_SEC = 45; // after the visitor closes a bubble with ✕
+      const NUDGE_PHONE_SHOW_SEC = 7;         // phones: a bubble steps aside after this long
+      const chatEngagedKey = `hichroney-chat-engaged-${this.config.businessAccountId}`;
+      const chatEngaged = (() => {
+        try { return sessionStorage.getItem(chatEngagedKey) === 'true'; } catch (e) { return false; }
       })();
+      const markChatEngaged = () => {
+        try { sessionStorage.setItem(chatEngagedKey, 'true'); } catch (e) {}
+      };
+
+      // ---- Pull toward the chat: a click sound, a wiggle and a red count on the chat button ----
+      // Browsers only allow sound after the visitor has clicked, tapped or typed on the page, so
+      // the sound is unlocked on their first such action; bubbles before that pop up silently.
+      let nudgeAudioCtx = null;
+      const unlockNudgeSound = () => {
+        try {
+          if (!nudgeAudioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            nudgeAudioCtx = new Ctx();
+          }
+          if (nudgeAudioCtx.state === 'suspended') nudgeAudioCtx.resume().catch(() => {});
+        } catch (e) {}
+      };
+      ['pointerdown', 'touchstart', 'keydown'].forEach((ev) => window.addEventListener(ev, unlockNudgeSound, { passive: true, capture: true }));
+      const playNudgeClick = () => {
+        try {
+          if (!nudgeAudioCtx || nudgeAudioCtx.state !== 'running') return;
+          const ctx = nudgeAudioCtx;
+          const t = ctx.currentTime;
+          // A short, soft two-tap "click-pop".
+          [[0, 1400, 900], [0.07, 1800, 1200]].forEach(([at, from, to]) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(from, t + at);
+            osc.frequency.exponentialRampToValueAtTime(to, t + at + 0.06);
+            gain.gain.setValueAtTime(0.0001, t + at);
+            gain.gain.exponentialRampToValueAtTime(0.22, t + at + 0.008);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.09);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t + at);
+            osc.stop(t + at + 0.1);
+          });
+        } catch (e) {}
+      };
+      const ringColour = (() => {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(this.config.chatColor || '').trim());
+        if (!m) return 'rgba(147, 51, 234, 0.55)';
+        const n = parseInt(m[1], 16);
+        return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, 0.55)`;
+      })();
+      const wiggleChatButton = () => {
+        if (isOpen || !button.animate) return;
+        try {
+          // Phones keep the button still (moving it upsets taps there); they get the ring only.
+          if (window.innerWidth > 480) {
+            const frames = buttonStyle === 'pill'
+              ? [{ transform: 'scale(1)' }, { transform: 'scale(1.06)' }, { transform: 'scale(0.98)' }, { transform: 'scale(1.03)' }, { transform: 'scale(1)' }]
+              : [{ transform: 'rotate(0deg) scale(1)' }, { transform: 'rotate(-10deg) scale(1.1)' }, { transform: 'rotate(8deg) scale(1.1)' }, { transform: 'rotate(-5deg) scale(1.05)' }, { transform: 'rotate(3deg) scale(1.02)' }, { transform: 'rotate(0deg) scale(1)' }];
+            button.animate(frames, { duration: 700, easing: 'ease-in-out' });
+          }
+          button.animate([
+            { boxShadow: `0 4px 12px rgba(0, 0, 0, 0.15), 0 0 0 0 ${ringColour}` },
+            { boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15), 0 0 0 16px rgba(0, 0, 0, 0)' }
+          ], { duration: 1100, iterations: 2, easing: 'ease-out' });
+        } catch (e) {}
+      };
+      const setNudgeBadge = (count) => {
+        let badge = document.getElementById('hichroney-nudge-badge');
+        if (!count) {
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+          return;
+        }
+        if (!badge || badge.parentNode !== button) {
+          badge = document.createElement('span');
+          badge.id = 'hichroney-nudge-badge';
+          badge.setAttribute('aria-hidden', 'true');
+          badge.style.cssText = `
+            position: absolute; top: -5px; ${horizontalPos === 'left' && buttonStyle !== 'pill' ? 'left' : 'right'}: -5px;
+            min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box;
+            border-radius: 10px; background: #ef4444; color: #ffffff;
+            font: 700 12px/20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+            text-align: center; box-shadow: 0 0 0 2px #ffffff; pointer-events: none; z-index: 3;
+          `;
+          if (getComputedStyle(button).position === 'static') button.style.position = 'relative';
+          button.appendChild(badge);
+        }
+        badge.textContent = String(count);
+      };
+      // Every time a bubble pops up: the click sound, the wiggle, and the number of messages waiting.
+      const nudgeAttention = (count) => {
+        playNudgeClick();
+        wiggleChatButton();
+        setNudgeBadge(count);
+      };
 
       // Only greet a visitor who is actually there: the bubble waits for a scroll, mouse move,
       // tap or key press (a tab left open in the background never gets one).
@@ -4450,15 +4539,8 @@
       }
       
       // Message nudges (their own feature, further down) take the place of this bubble while on.
-      const messageNudgeDismissedKey = `hichroney-message-nudges-dismissed-${this.config.businessAccountId}`;
-      const messageNudgeDismissed = (() => {
-        try {
-          const at = parseInt(localStorage.getItem(messageNudgeDismissedKey) || '0', 10);
-          return at > 0 && Date.now() - at < 24 * 60 * 60 * 1000;
-        } catch (e) { return false; }
-      })();
       const messageNudgeFeatureOn = this.config.messageNudgeEnabled === 'true' && this.config.chatMode !== 'voice-only';
-      const messageNudgeItems = messageNudgeFeatureOn && !messageNudgeDismissed && Array.isArray(this.config.messageNudgeItems)
+      const messageNudgeItems = messageNudgeFeatureOn && !chatEngaged && Array.isArray(this.config.messageNudgeItems)
         ? this.config.messageNudgeItems
             .slice(0, 3)
             .map((item, index) => ({ message: item && item.message, delay: item && item.delay, index }))
@@ -4467,8 +4549,8 @@
 
       console.log('[Hi Chroney] Proactive nudge sequence:', allNudgeMessages.length, 'messages');
       
-      // Check if nudge was already shown this session (skip if repeat is enabled)
-      if ((!shouldRepeatNudge && sessionStorage.getItem(proactiveNudgeSessionKey) === 'true') || dismissedRecently) {
+      // The chat was already opened this visit: no more nudges.
+      if (chatEngaged) {
         proactiveNudgeShown = true;
       }
       
@@ -4483,21 +4565,17 @@
         return String(text).replace(/\*\*(.+?)\*\*/g, '<strong style="font-weight:700">$1</strong>');
       };
 
-      // Function to update nudge message text (for sequential messages)
-      const updateNudgeMessage = (messageText) => {
-        if (proactiveNudgePopup) {
-          const messageSpan = proactiveNudgePopup.querySelector('span');
-          if (messageSpan) {
-            // Fade out, update, fade in
-            proactiveNudgePopup.style.opacity = '0';
-            setTimeout(() => {
-              messageSpan.innerHTML = parseBoldMarkdown(messageText);
-              proactiveNudgePopup.style.opacity = '1';
-            }, 200);
-          }
-        }
+      const hideProactiveBubble = () => {
+        const popup = proactiveNudgePopup;
+        if (!popup) return;
+        proactiveNudgePopup = null;
+        popup.style.transform = 'translateY(20px)';
+        popup.style.opacity = '0';
+        setTimeout(() => { if (popup.parentNode) popup.parentNode.removeChild(popup); }, 300);
       };
-      
+      // Set by the repeating sequence below: what ✕ does (hide, then a longer break).
+      let onProactiveClosed = hideProactiveBubble;
+
       // Function to show a nudge popup
       const showNudgePopup = (messageText, chatColor, chatColorEnd) => {
         // Remove existing popup if any
@@ -4626,23 +4704,8 @@
         });
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          // Closed: no more bubbles this visit, and none for a day.
-          closedMessageIndices.add(currentMessageIndex);
-          nudgeSequenceStopped = true;
-          clearAllNudgeTimers();
-          try { localStorage.setItem(proactiveNudgeDismissedKey, String(Date.now())); } catch (err) {}
-          console.log('[Hi Chroney] Proactive bubble closed - not shown again for a day');
-          
-          if (proactiveNudgePopup) {
-            proactiveNudgePopup.style.transform = 'translateY(20px)';
-            proactiveNudgePopup.style.opacity = '0';
-            setTimeout(() => {
-              if (proactiveNudgePopup && proactiveNudgePopup.parentNode) {
-                proactiveNudgePopup.parentNode.removeChild(proactiveNudgePopup);
-                proactiveNudgePopup = null; // Set to null so next message recreates it
-              }
-            }, 300);
-          }
+          // Closed: hidden for now; the bubbles come back after a longer break.
+          onProactiveClosed();
         });
         
         // Click on popup opens chat - stops entire sequence
@@ -4671,94 +4734,100 @@
         });
       };
       
-      // Phones: one short greeting (the first message only), shown politely - not while the
-      // visitor is typing in the website's own form or has the keyboard open - and it hides
-      // itself after a few seconds, or as soon as they scroll or tap elsewhere. The repeating
-      // sequence below is for computers only.
-      const phoneGreeting = window.innerWidth <= 480;
-      if (phoneGreeting && !messageNudgeFeatureOn && this.config.proactiveNudgeEnabled === 'true' && !proactiveNudgeShown && !isOpen) {
-        const firstGreeting = allNudgeMessages[0];
+      // The messages one after another (each after its own delay the first time round), then round
+      // again every NUDGE_REPEAT_GAP_SEC, until the chat is opened. Never while the visitor is
+      // typing in the website's own form, has the phone keyboard open, is in another tab, or has
+      // a banner open. Phones: each bubble steps aside after a few seconds or on scroll/tap.
+      if (!messageNudgeFeatureOn && this.config.proactiveNudgeEnabled === 'true' && !proactiveNudgeShown && !isOpen) {
+        const chatColor = this.config.chatColor;
+        const chatColorEnd = this.config.chatColorEnd;
+        const shownIndexes = new Set();
         const visitorIsBusy = () => {
+          if (document.hidden) return true;
           const active = document.activeElement;
           if (active && active !== document.body &&
               (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) return true;
           const vv = window.visualViewport;
-          return !!(vv && vv.height < window.innerHeight * 0.75); // on-screen keyboard is open
+          if (vv && vv.height < window.innerHeight * 0.75) return true; // on-screen keyboard is open
+          return !!(document.getElementById('hichroney-center-banner') || document.getElementById('hichroney-reengagement-popup'));
         };
-        let greetingScrollStart = 0;
-        let hidePhoneGreeting = () => {};
-        const onGreetingScroll = () => {
-          if (Math.abs(window.scrollY - greetingScrollStart) > 40) hidePhoneGreeting();
+        const whenQuiet = (fn) => {
+          const attempt = () => {
+            if (nudgeSequenceStopped || isOpen) return;
+            if (visitorIsBusy()) {
+              proactiveNudgeTimers.push(setTimeout(attempt, 3000));
+              return;
+            }
+            fn();
+          };
+          whenVisitorActive(attempt);
         };
-        const onTouchElsewhere = (e) => {
-          if (!proactiveNudgePopup || !proactiveNudgePopup.contains(e.target)) hidePhoneGreeting();
-        };
-        hidePhoneGreeting = () => {
-          window.removeEventListener('scroll', onGreetingScroll);
-          document.removeEventListener('touchstart', onTouchElsewhere, true);
+        let stopPhoneWatch = () => {};
+        const hideOnPhoneSoon = () => {
+          stopPhoneWatch();
           const popup = proactiveNudgePopup;
-          if (!popup) return;
-          proactiveNudgePopup = null;
-          popup.style.transform = 'translateY(20px)';
-          popup.style.opacity = '0';
-          setTimeout(() => { if (popup.parentNode) popup.parentNode.removeChild(popup); }, 300);
-        };
-        let busyChecks = 0;
-        const tryShowPhoneGreeting = () => {
-          if (isOpen || nudgeSequenceStopped) return;
-          if (visitorIsBusy()) {
-            // Ask again shortly; if they're still busy after about 30 seconds, skip this visit.
-            if (busyChecks++ < 10) proactiveNudgeTimers.push(setTimeout(tryShowPhoneGreeting, 3000));
-            return;
-          }
-          proactiveNudgeShown = true;
-          sessionStorage.setItem(proactiveNudgeSessionKey, 'true');
-          showNudgePopup(firstGreeting.message, this.config.chatColor, this.config.chatColorEnd);
-          greetingScrollStart = window.scrollY;
-          proactiveNudgeTimers.push(setTimeout(() => {
-            window.addEventListener('scroll', onGreetingScroll, { passive: true });
+          const scrollStart = window.scrollY;
+          const onScroll = () => { if (Math.abs(window.scrollY - scrollStart) > 40) done(); };
+          const onTouchElsewhere = (e) => { if (!popup || !popup.contains(e.target)) done(); };
+          let hideTimer = null;
+          const done = () => {
+            clearTimeout(hideTimer);
+            window.removeEventListener('scroll', onScroll);
+            document.removeEventListener('touchstart', onTouchElsewhere, true);
+            stopPhoneWatch = () => {};
+            if (proactiveNudgePopup === popup) hideProactiveBubble();
+          };
+          stopPhoneWatch = done;
+          hideTimer = setTimeout(done, NUDGE_PHONE_SHOW_SEC * 1000);
+          setTimeout(() => {
+            if (stopPhoneWatch !== done) return;
+            window.addEventListener('scroll', onScroll, { passive: true });
             document.addEventListener('touchstart', onTouchElsewhere, true);
-          }, 400));
-          proactiveNudgeTimers.push(setTimeout(hidePhoneGreeting, 7000));
-          console.log('[Hi Chroney] Phone greeting shown');
+          }, 400);
         };
-        proactiveNudgeTimers.push(setTimeout(() => whenVisitorActive(tryShowPhoneGreeting), (parseInt(firstGreeting.delay, 10) || 30) * 1000));
-      } else
-      // Start sequential nudge messages with repeat support
-      if (!phoneGreeting && !messageNudgeFeatureOn && this.config.proactiveNudgeEnabled === 'true' && !proactiveNudgeShown && !isOpen) {
-        const chatColor = this.config.chatColor;
-        const chatColorEnd = this.config.chatColorEnd;
-        
-        // The messages one after another (each after its own delay, once the visitor is active),
-        // once per visit. Closing the bubble stops the rest; opening the chat stops everything.
-        const showFromIndex = (index) => {
-          if (index >= allNudgeMessages.length) return;
-          const msg = allNudgeMessages[index];
-          const delaySec = parseInt(msg.delay, 10) || 30;
-          proactiveNudgeTimers.push(setTimeout(() => whenVisitorActive(() => {
-            if (nudgeSequenceStopped || isOpen || closedMessageIndices.has(index)) return;
+        const scheduleProactive = (index, delaySec) => {
+          proactiveNudgeTimers.push(setTimeout(() => whenQuiet(() => {
+            const msg = allNudgeMessages[index];
             currentMessageIndex = index;
-            if (!proactiveNudgeShown) {
-              proactiveNudgeShown = true;
-              sessionStorage.setItem(proactiveNudgeSessionKey, 'true');
-            }
-            if (!proactiveNudgePopup) {
-              showNudgePopup(msg.message, chatColor, chatColorEnd);
-            } else {
-              updateNudgeMessage(msg.message);
-            }
+            proactiveNudgeShown = true;
+            showNudgePopup(msg.message, chatColor, chatColorEnd); // pops up fresh each time
+            shownIndexes.add(index);
+            nudgeAttention(shownIndexes.size);
+            if (window.innerWidth <= 480) hideOnPhoneSoon();
             console.log('[Hi Chroney] Proactive nudge message', index + 1, 'shown');
-            showFromIndex(index + 1);
+            const next = (index + 1) % allNudgeMessages.length;
+            const nextDelay = shownIndexes.has(next) ? NUDGE_REPEAT_GAP_SEC : (parseInt(allNudgeMessages[next].delay, 10) || 30);
+            scheduleProactive(next, nextDelay);
           }), delaySec * 1000));
         };
-        showFromIndex(0);
-        console.log('[Hi Chroney] Scheduled', allNudgeMessages.length, 'proactive nudge message(s)');
+        onProactiveClosed = () => {
+          clearAllNudgeTimers();
+          stopPhoneWatch();
+          hideProactiveBubble();
+          scheduleProactive((currentMessageIndex + 1) % allNudgeMessages.length, NUDGE_PAUSE_AFTER_CLOSE_SEC);
+          console.log('[Hi Chroney] Proactive bubble closed - back in', NUDGE_PAUSE_AFTER_CLOSE_SEC, 's');
+        };
+        scheduleProactive(0, parseInt(allNudgeMessages[0].delay, 10) || 30);
+        console.log('[Hi Chroney] Proactive nudges repeat until the chat is opened');
       }
       
+      // The chat was opened (by the button, a bubble, or any other way): every nudge stops, the red
+      // count goes, and none come back this visit.
+      HiChroneyWidget._stopAllNudges = () => {
+        nudgeSequenceStopped = true;
+        clearAllNudgeTimers();
+        markChatEngaged();
+        setNudgeBadge(0);
+        hideProactiveBubble();
+        if (HiChroneyWidget._endMessageNudges) HiChroneyWidget._endMessageNudges();
+      };
+
       // Hide proactive nudge when chat opens - stops entire sequence
       button.addEventListener('click', () => {
         nudgeSequenceStopped = true; // Permanently stop sequence when user engages
         clearAllNudgeTimers();
+        markChatEngaged();
+        setNudgeBadge(0);
         if (proactiveNudgePopup && proactiveNudgePopup.parentNode) {
           const isMobile = window.innerWidth <= 480;
           // On mobile, remove immediately without animation to prevent touch interception
@@ -4810,12 +4879,8 @@
         };
         HiChroneyWidget._endMessageNudges = endMessageNudges;
 
-        const dismissMessageNudges = () => {
-          nudgesShown = [];
-          endMessageNudges();
-          tellChatWhichNudges();
-          try { localStorage.setItem(messageNudgeDismissedKey, String(Date.now())); } catch (e) {}
-        };
+        // ✕ hides the bubble for now; they come back after a longer break (set further down).
+        let pauseMessageNudges = () => removeNudgeStack();
 
         const showMessageNudge = (item) => {
           const isPhone = window.innerWidth <= 480;
@@ -4880,7 +4945,7 @@
           close.style.cssText = 'position:absolute;top:8px;right:8px;width:20px;height:20px;padding:0;border:none;background:transparent;color:#9ca3af;cursor:pointer;display:flex;align-items:center;justify-content:center;';
           close.addEventListener('click', (e) => {
             e.stopPropagation();
-            dismissMessageNudges();
+            pauseMessageNudges();
           });
           bubble.appendChild(close);
           bubble.addEventListener('click', () => {
@@ -4895,9 +4960,10 @@
             bubble.style.transform = 'translateY(0)';
           }, 50);
 
-          nudgesShown.push(item.index);
+          if (!nudgesShown.includes(item.index)) nudgesShown.push(item.index);
           saveNudgeVisit();
           tellChatWhichNudges();
+          nudgeAttention(nudgesShown.length);
 
           // Phones: it steps aside after a few seconds, or as soon as they scroll or tap elsewhere.
           // It stays one of the messages the chat opens with.
@@ -4915,7 +4981,7 @@
               if (bubble.parentNode) bubble.parentNode.removeChild(bubble);
             };
             hidePhoneNudge = hide;
-            hideTimer = setTimeout(hide, 7000);
+            hideTimer = setTimeout(hide, NUDGE_PHONE_SHOW_SEC * 1000);
             setTimeout(() => {
               if (hidePhoneNudge !== hide) return;
               window.addEventListener('scroll', onScroll, { passive: true });
@@ -4944,19 +5010,37 @@
           whenVisitorActive(attempt);
         };
 
-        if (nudgesShown.length > 0) tellChatWhichNudges();
+        if (nudgesShown.length > 0) {
+          tellChatWhichNudges();
+          setNudgeBadge(nudgesShown.length);
+        }
 
-        // Each message waits its own delay after the one before it.
-        const remainingNudges = messageNudgeItems.filter((item) => !nudgesShown.includes(item.index));
-        const scheduleNudge = (position) => {
-          const item = remainingNudges[position];
+        // Each new message waits its own delay after the one before it; once all have been shown
+        // they go round again every NUDGE_REPEAT_GAP_SEC (on every page) until the chat is opened.
+        let lastNudgePosition = -1;
+        const nudgeDelayFor = (item) => nudgesShown.includes(item.index) ? NUDGE_REPEAT_GAP_SEC : (parseInt(item.delay, 10) || 20);
+        const scheduleNudge = (position, delaySec) => {
+          const item = messageNudgeItems[position];
           if (!item) return;
           nudgeTimers.push(setTimeout(() => whenFreeForNudge(() => {
             showMessageNudge(item);
-            scheduleNudge(position + 1);
-          }), (parseInt(item.delay, 10) || 20) * 1000));
+            lastNudgePosition = position;
+            const next = (position + 1) % messageNudgeItems.length;
+            scheduleNudge(next, nudgeDelayFor(messageNudgeItems[next]));
+          }), delaySec * 1000));
         };
-        if (!nudgesEnded && !isOpen) scheduleNudge(0);
+        pauseMessageNudges = () => {
+          nudgeTimers.forEach(clearTimeout);
+          nudgeTimers = [];
+          removeNudgeStack();
+          if (nudgesEnded || isOpen) return;
+          scheduleNudge((lastNudgePosition + 1) % messageNudgeItems.length, NUDGE_PAUSE_AFTER_CLOSE_SEC);
+        };
+        if (!nudgesEnded && !isOpen) {
+          const firstNew = messageNudgeItems.findIndex((item) => !nudgesShown.includes(item.index));
+          const start = firstNew >= 0 ? firstNew : 0;
+          scheduleNudge(start, nudgeDelayFor(messageNudgeItems[start]));
+        }
         button.addEventListener('click', endMessageNudges);
       }
 

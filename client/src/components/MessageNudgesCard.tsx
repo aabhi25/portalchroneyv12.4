@@ -102,7 +102,7 @@ export function MessageNudgesCard({ enabled, onEnabledChange, items, onItemsChan
           })}
         </div>
         <ul className="list-disc space-y-1 pl-5 text-xs text-gray-500">
-          <li>Shown once per visit. Closing a bubble with ✕ stops them for a day, and that visitor gets the normal greeting.</li>
+          <li>They keep popping up on every page, round and round every 15 seconds after the first time, with a click sound and a red count on the chat button, until the visitor opens the chat. ✕ hides them for 45 seconds.</li>
           <li>While this is on, the Proactive bubble in Nudges &amp; banners is paused.</li>
           <li>If a journey starts every chat, it waits: its first question appears after the visitor's first reply.</li>
           {notes.map((note) => <li key={note}>{note}</li>)}
