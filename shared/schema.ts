@@ -1650,6 +1650,21 @@ export const visitorDailyStats = pgTable("visitor_daily_stats", {
   businessDateIdx: uniqueIndex("visitor_daily_stats_business_date_idx").on(table.businessAccountId, table.date),
 }));
 
+// Where the website chat really runs: one row per account + site (host, without "www."), from the
+// page address the widget reports when it loads. Our own portal, localhost and test hosts are left
+// out (server/lib/embedHosts.ts). Shown on the super admin Accounts list.
+export const widgetEmbedHosts = pgTable("widget_embed_hosts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessAccountId: varchar("business_account_id").notNull().references(() => businessAccounts.id, { onDelete: "cascade" }),
+  host: text("host").notNull(),
+  lastPageUrl: text("last_page_url"),
+  firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+}, (table) => ({
+  businessHostIdx: uniqueIndex("widget_embed_hosts_business_host_idx").on(table.businessAccountId, table.host),
+}));
+export type WidgetEmbedHost = typeof widgetEmbedHosts.$inferSelect;
+
 // AI Suggestions - AI-generated suggestions for improving chatbot based on conversation analysis
 export const aiSuggestions = pgTable("ai_suggestions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

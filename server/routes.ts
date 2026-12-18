@@ -9700,17 +9700,21 @@ Return ONLY the refined instruction, nothing else.`
       // Get live status for all accounts in this batch
       const accountIds = accounts.map(a => a.id);
       const { getAccountsLastActivity } = await import("./services/accountActivity");
-      const [liveStatusMap, activityMap] = await Promise.all([
+      const { getEmbedHosts } = await import("./services/embedHosts");
+      const [liveStatusMap, activityMap, embedMap] = await Promise.all([
         storage.getBusinessAccountsWithPageviewStatus(accountIds),
         getAccountsLastActivity(accountIds),
+        getEmbedHosts(accountIds),
       ]);
-      
+
       const { toBusinessAccountDto } = await import("@shared/dto/businessAccount");
       const dtos = accounts.map(account => ({
         ...toBusinessAccountDto(account),
         isLive: liveStatusMap.get(account.id) ?? false,
         lastActiveAt: activityMap.get(account.id)?.lastActiveAt ?? null,
         lastActiveChannel: activityMap.get(account.id)?.lastActiveChannel ?? null,
+        embedHosts: embedMap.get(account.id)?.hosts ?? [],
+        embedHostCount: embedMap.get(account.id)?.total ?? 0,
       }));
       
       // Return paginated response with total count
@@ -9737,11 +9741,18 @@ Return ONLY the refined instruction, nothing else.`
       }
       const { toBusinessAccountDto } = await import("@shared/dto/businessAccount");
       const { getAccountsLastActivity } = await import("./services/accountActivity");
-      const activity = (await getAccountsLastActivity([businessAccount.id])).get(businessAccount.id);
+      const { getEmbedHosts } = await import("./services/embedHosts");
+      const [activityMap, embedMap] = await Promise.all([
+        getAccountsLastActivity([businessAccount.id]),
+        getEmbedHosts([businessAccount.id], 100),
+      ]);
+      const activity = activityMap.get(businessAccount.id);
       res.json({
         ...toBusinessAccountDto(businessAccount),
         lastActiveAt: activity?.lastActiveAt ?? null,
         lastActiveChannel: activity?.lastActiveChannel ?? null,
+        embedHosts: embedMap.get(businessAccount.id)?.hosts ?? [],
+        embedHostCount: embedMap.get(businessAccount.id)?.total ?? 0,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -29115,6 +29126,12 @@ Be constructive and helpful. Return ONLY valid JSON.`;
       const { isCrawlerUserAgent, normalizeCountry, normalizeCity } = await import("./lib/visitorStats");
       if (isCrawlerUserAgent(req.headers['user-agent'] as string)) {
         return res.json({ success: true, ignored: 'crawler' });
+      }
+
+      // Where the chat really runs (super admin Accounts list); written at most every 15 min per site.
+      if (typeof businessAccountId === "string") {
+        const { recordEmbedHost } = await import("./services/embedHosts");
+        void recordEmbedHost(businessAccountId, req, typeof req.body.pageUrl === "string" ? req.body.pageUrl : null);
       }
 
       if (visitorToken && visitorDedup.hasVisited(businessAccountId, visitorToken)) {

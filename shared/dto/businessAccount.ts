@@ -1,4 +1,5 @@
 import type { BusinessAccount } from "../schema";
+import type { EmbedHostSeen } from "../embedHosts";
 
 // Product tier type
 export type ProductTier = 'chroney' | 'jewelry_showcase' | 'jewelry_showcase_chroney';
@@ -44,6 +45,9 @@ export type BusinessAccountDto = Omit<BusinessAccount, "shopifyEnabled" | "wooCo
   /** Super admin lists: when the account was last really used, and where (see server/services/accountActivity.ts). */
   lastActiveAt?: string | null;
   lastActiveChannel?: string | null;
+  /** Super admin lists: sites where the website chat was really seen, newest first (server/services/embedHosts.ts). */
+  embedHosts?: EmbedHostSeen[];
+  embedHostCount?: number;
 };
 
 // Convert database BusinessAccount (text flags) to BusinessAccountDto (boolean flags)

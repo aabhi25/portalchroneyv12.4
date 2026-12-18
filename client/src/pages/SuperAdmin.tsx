@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useMutation, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { AccountPage, ActivityPill, FeatureChips, accountActivity, type ActivityState } from "@/components/superadmin/AccountPage";
+import { AccountPage, ActivityPill, ChatSeenOn, FeatureChips, accountActivity, type ActivityState } from "@/components/superadmin/AccountPage";
 import { accountHref } from "@/navigation/superAdminAreas";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -525,7 +525,8 @@ export default function SuperAdmin({ accountId, tab }: { accountId?: string; tab
 
   const visibleAccounts = businessAccounts.filter((business) => {
     const q = searchQuery.trim().toLowerCase();
-    if (q && !business.name.toLowerCase().includes(q) && !(business.website || "").toLowerCase().includes(q)) return false;
+    if (q && !business.name.toLowerCase().includes(q) && !(business.website || "").toLowerCase().includes(q)
+      && !(business.embedHosts ?? []).some((h) => h.host.includes(q))) return false;
     return listFilter === "all" || accountActivity(business).state === listFilter;
   });
 
@@ -1130,6 +1131,7 @@ export default function SuperAdmin({ accountId, tab }: { accountId?: string; tab
                               <span className="truncate font-semibold text-gray-900">{business.name}</span>
                             </div>
                             {business.website && <div className="truncate text-xs text-gray-500">{domainOf(business.website)}</div>}
+                            <ChatSeenOn account={business} />
                           </div>
                         </TableCell>
                         <TableCell>

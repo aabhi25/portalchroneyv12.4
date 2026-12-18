@@ -568,6 +568,13 @@
       "when": 1797266400000,
       "tag": "0080_los_staff_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797352800000,
+      "tag": "0081_widget_embed_hosts",
+      "breakpoints": true
     }
   ]
 }

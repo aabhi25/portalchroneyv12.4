@@ -4,6 +4,8 @@ import { Link, useLocation } from "wouter";
 import { format, startOfDay, endOfDay, subDays, startOfMonth, endOfMonth, subMonths } from "date-fns";
 import { Building2, CalendarDays, Loader2, LogIn, Sparkles } from "lucide-react";
 import { isVistaOn, type BusinessAccountDto } from "@shared/dto/businessAccount";
+import { isSameSite, siteHostOf } from "@shared/embedHosts";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -111,6 +113,77 @@ export function accountActivity(account: Pick<BusinessAccountDto, "status" | "la
   if (!account.lastActiveAt) return { state: "new", label: "Not set up", detail: last };
   const fresh = Date.now() - new Date(account.lastActiveAt).getTime() <= ACTIVE_DAYS * 86_400_000;
   return fresh ? { state: "active", label: "Active", detail: last } : { state: "quiet", label: "Quiet", detail: last };
+}
+
+/* ---------- where the website chat really runs ---------- */
+
+type EmbedFields = Pick<BusinessAccountDto, "website" | "chroneyEnabled" | "embedHosts" | "embedHostCount">;
+
+/** None of the sites the chat was seen on is the website set on the account. */
+export function chatOnOtherSite(account: EmbedFields): boolean {
+  const set = siteHostOf(account.website);
+  const hosts = account.embedHosts ?? [];
+  return !!set && hosts.length > 0 && !hosts.some((h) => isSameSite(h.host, set));
+}
+
+/** "Chat on jaro.in · today +2 more" under the account name; the full list on hover. */
+export function ChatSeenOn({ account }: { account: EmbedFields }) {
+  const hosts = account.embedHosts ?? [];
+  const total = account.embedHostCount ?? hosts.length;
+  if (hosts.length === 0) {
+    if (!account.chroneyEnabled) return null;
+    return <div className="text-xs text-gray-400" data-testid="text-chat-seen-none">Chat not seen on any site yet</div>;
+  }
+  const main = hosts[0];
+  const other = chatOnOtherSite(account);
+  const line = (
+    <div className={`flex min-w-0 items-center gap-1 text-xs ${other ? "text-amber-700" : "text-gray-500"}`} data-testid="text-chat-seen-on">
+      <span className="shrink-0">Chat on</span>
+      <span className="min-w-0 truncate font-medium">{main.host}</span>
+      <span className="shrink-0">· {ago(main.lastSeenAt)}</span>
+      {total > 1 && <span className="shrink-0 rounded bg-gray-100 px-1 text-[10.5px] text-gray-600">+{total - 1} more</span>}
+      {other && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10.5px] font-medium text-amber-700">other site</span>}
+    </div>
+  );
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{line}</TooltipTrigger>
+      <TooltipContent side="bottom" align="start" className="max-w-sm">
+        <div className="mb-1 font-medium">Chat seen on</div>
+        <ul className="space-y-0.5">
+          {hosts.slice(0, 12).map((h) => (
+            <li key={h.host} className="flex justify-between gap-4"><span className="truncate">{h.host}</span><span className="shrink-0 opacity-70">{ago(h.lastSeenAt)}</span></li>
+          ))}
+        </ul>
+        {total > 12 && <div className="mt-1 opacity-70">+{total - 12} more on the account page</div>}
+        {other && <div className="mt-1.5 opacity-80">Not the website set on the account.</div>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Every site the chat was seen on, for the account page. */
+function ChatSitesRow({ account }: { account: BusinessAccountDto }) {
+  const hosts = account.embedHosts ?? [];
+  if (hosts.length === 0) {
+    if (!account.chroneyEnabled) return null;
+    return <SaRow label="Chat seen on" help="Not seen on any site yet. It shows here once the chat loads on a website." />;
+  }
+  const other = chatOnOtherSite(account);
+  return (
+    <SaRow label="Chat seen on" help={other ? "Not the website set on the account." : "Sites where the website chat has loaded."}>
+      <ul className="w-full space-y-1" data-testid="list-chat-sites">
+        {hosts.map((h) => (
+          <li key={h.host} className="flex items-baseline justify-between gap-3">
+            {h.lastPageUrl
+              ? <a href={h.lastPageUrl} target="_blank" rel="noopener noreferrer" className="truncate text-violet-700 hover:underline" title={h.lastPageUrl}>{h.host}</a>
+              : <span className="truncate">{h.host}</span>}
+            <span className="shrink-0 text-[12px] text-gray-500">{ago(h.lastSeenAt)}</span>
+          </li>
+        ))}
+      </ul>
+    </SaRow>
+  );
 }
 
 const ACTIVITY_PILL: Record<ActivityState, string> = {
@@ -243,6 +316,7 @@ function AccountOverview({ account }: { account: BusinessAccountDto }) {
       <div className="grid gap-5 lg:grid-cols-2">
         <SaCard title="Account">
           <SaRow label="Website">{account.website ? <a href={account.website} target="_blank" rel="noopener noreferrer" className="text-violet-700 hover:underline">{domainOf(account.website)}</a> : "—"}</SaRow>
+          <ChatSitesRow account={account} />
           <SaRow label="Created">{when(account.createdAt as unknown as string)}</SaRow>
           {(() => {
             const activity = accountActivity(account);
