@@ -47,6 +47,7 @@ import { LiveAvatarSettingsDialog } from "@/components/LiveAvatarSettingsDialog"
 import { Plus, Timer, Building2, Pencil, Copy, Check, Sparkles, MoreVertical, Eye, Search, Trash2, Power, LogIn, Play, Video, Archive, Lock, LockOpen } from "lucide-react";
 import { ArchiveAccountDialog, ArchiveUnlockDialog, ArchivedAccountsView, unarchiveAccount, useArchiveStatus } from "@/components/superadmin/AccountArchive";
 import type { BusinessAccountDto } from "@shared/dto/businessAccount";
+import { siteHostOf } from "@shared/embedHosts";
 import type { BusinessStarterKey } from "@shared/businessStarters";
 import { BusinessStarterPicker } from "@/components/superadmin/BusinessStarterPicker";
 import AccountFeaturesSettings from "@/pages/settings/AccountFeaturesSettings";
@@ -523,10 +524,24 @@ export default function SuperAdmin({ accountId, tab }: { accountId?: string; tab
   };
 
 
+  // A pasted web address finds every account on that site: the website set on the account or a
+  // site where its chat was seen, with or without "https://", "www." or a page path.
+  const query = searchQuery.trim().toLowerCase();
+  const queryText = query.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\./, "");
+  const queryHost = /^[^\s/]+\.[^\s/]+/.test(queryText) ? siteHostOf(queryText) : null;
+  const onQuerySite = (host: string | null) => !!host && !!queryHost && (host === queryHost || host.endsWith(`.${queryHost}`));
   const visibleAccounts = businessAccounts.filter((business) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (q && !business.name.toLowerCase().includes(q) && !(business.website || "").toLowerCase().includes(q)
-      && !(business.embedHosts ?? []).some((h) => h.host.includes(q))) return false;
+    if (query) {
+      const website = (business.website || "").toLowerCase();
+      const hosts = (business.embedHosts ?? []).map((h) => h.host);
+      const found = business.name.toLowerCase().includes(query)
+        || website.includes(query)
+        || website.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\./, "").includes(queryText)
+        || hosts.some((h) => h.includes(queryText))
+        || onQuerySite(siteHostOf(business.website))
+        || hosts.some(onQuerySite);
+      if (!found) return false;
+    }
     return listFilter === "all" || accountActivity(business).state === listFilter;
   });
 
