@@ -1595,8 +1595,11 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const { data: guidanceCampaigns } = useQuery<Array<{ isActive: string }>>({ queryKey: ["/api/guidance-campaigns"], enabled: onPopups, retry: false });
 
   const bubbleStyle: BubbleStyle = bubbleStyleOf({ messageNudgeEnabled, proactiveNudgeEnabled });
+  // 0 = as soon as the page opens.
+  const firstBubbleDelay = (() => { const n = parseInt(proactiveNudgeDelay, 10); return Number.isFinite(n) && n >= 0 ? n : 30; })();
+  const afterText = (sec: number, lower = false) => sec === 0 ? (lower ? "right away" : "Right away") : `${lower ? "after" : "After"} ${sec}s`;
   const writtenChatMessages = messageNudgeItems.filter((i) => i.message.trim());
-  const simpleMessages = [{ message: proactiveNudgeMessage, delay: parseInt(proactiveNudgeDelay, 10) || 30 }, ...proactiveNudgeMessages]
+  const simpleMessages = [{ message: proactiveNudgeMessage, delay: firstBubbleDelay }, ...proactiveNudgeMessages]
     .filter((m) => m.message.trim());
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   // Copies, never moves: the other list stays as it is.
@@ -1604,7 +1607,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const copyChatToSimple = () => {
     if (!writtenChatMessages.length) return;
     setProactiveNudgeMessage(writtenChatMessages[0].message.slice(0, 100));
-    setProactiveNudgeDelay(String(Math.min(60, Math.max(5, writtenChatMessages[0].delay))));
+    setProactiveNudgeDelay(String(Math.min(60, Math.max(0, writtenChatMessages[0].delay))));
     setProactiveNudgeMessages(writtenChatMessages.slice(1, 5).map((i) => ({ message: i.message.slice(0, 100), delay: i.delay })));
   };
   const chooseBubbleStyle = (style: BubbleStyle) => {
@@ -1646,11 +1649,11 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const bubbleRow: { status: string; warning: boolean; when: string } = (() => {
     if (bubbleStyle === "off") return { status: "Off", warning: false, when: "by the button" };
     if (bubbleStyle === "simple") {
-      return { status: `Simple bubble · ${plural(simpleMessages.length, "message")}`, warning: simpleMessages.length === 0, when: `after ${proactiveNudgeDelay}s` };
+      return { status: `Simple bubble · ${plural(simpleMessages.length, "message")}`, warning: simpleMessages.length === 0, when: afterText(firstBubbleDelay, true) };
     }
     if (chatMode === "voice-only") return { status: "Chat messages don't show while the chat is voice-only", warning: true, when: "by the button" };
     if (!writtenChatMessages.length) return { status: "Chat messages · none written, so nothing shows", warning: true, when: "by the button" };
-    return { status: `Chat messages · ${writtenChatMessages.length}`, warning: false, when: `after ${writtenChatMessages[0].delay}s` };
+    return { status: `Chat messages · ${writtenChatMessages.length}`, warning: false, when: afterText(writtenChatMessages[0].delay, true) };
   })();
 
   const offersOn = [
@@ -3052,15 +3055,15 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                   </div>
                                   <div className="flex items-center gap-3">
                                     <Slider
-                                      value={[parseInt(proactiveNudgeDelay) || 15]}
+                                      value={[firstBubbleDelay]}
                                       onValueChange={(value) => setProactiveNudgeDelay(value[0].toString())}
-                                      min={5}
+                                      min={0}
                                       max={60}
                                       step={5}
                                       className="w-32"
                                     />
-                                    <span className="text-sm font-semibold text-purple-700 min-w-[50px] text-right">
-                                      {proactiveNudgeDelay}s
+                                    <span className="text-sm font-semibold text-purple-700 min-w-[80px] text-right">
+                                      {afterText(firstBubbleDelay)}
                                     </span>
                                   </div>
                                 </div>
@@ -3078,7 +3081,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                         onClick={() => setExpandedProactiveMsg(expandedProactiveMsg === 0 ? null : 0)}
                                       >
                                         <span className="flex-shrink-0 w-6 h-6 rounded-full bg-purple-600 text-white text-xs flex items-center justify-center font-bold">1</span>
-                                        <span className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 rounded font-medium">after {proactiveNudgeDelay}s</span>
+                                        <span className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 rounded font-medium">{afterText(firstBubbleDelay, true)}</span>
                                         <span className="flex-1 text-sm text-gray-600 truncate">
                                           {proactiveNudgeMessage.substring(0, 40)}{proactiveNudgeMessage.length > 40 ? '...' : ''}
                                         </span>
@@ -3334,7 +3337,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                       {/* Delay indicator */}
                                       <div className="absolute top-2 right-2 flex items-center gap-1 bg-white/90 rounded-full px-2 py-0.5 shadow-sm">
                                         <Clock className="w-2.5 h-2.5 text-purple-500" />
-                                        <span className="text-[8px] text-purple-600 font-medium">After {proactiveNudgeDelay}s</span>
+                                        <span className="text-[8px] text-purple-600 font-medium">{afterText(firstBubbleDelay)}</span>
                                       </div>
                                     </div>
                                   </div>

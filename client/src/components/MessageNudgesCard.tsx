@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
-import { MESSAGE_NUDGE_MAX_CHARS, MESSAGE_NUDGE_MAX_DELAY, MESSAGE_NUDGE_MIN_DELAY, type MessageNudgeItem } from "@shared/messageNudges";
+import { MESSAGE_NUDGE_FIRST_MIN_DELAY, MESSAGE_NUDGE_MAX_CHARS, MESSAGE_NUDGE_MAX_DELAY, MESSAGE_NUDGE_MIN_DELAY, type MessageNudgeItem } from "@shared/messageNudges";
 
 /**
  * The Chat messages of the bubble above the chat button (stored as "message nudges"): under the
@@ -81,12 +81,12 @@ export function MessageNudgesCard({ enabled, items, onItemsChange, intro, notes 
                     <Slider
                       value={[item.delay]}
                       onValueChange={(value) => update({ delay: value[0] })}
-                      min={MESSAGE_NUDGE_MIN_DELAY}
+                      min={index === 0 ? MESSAGE_NUDGE_FIRST_MIN_DELAY : MESSAGE_NUDGE_MIN_DELAY}
                       max={MESSAGE_NUDGE_MAX_DELAY}
                       step={5}
                       className="flex-1"
                     />
-                    <span className="w-12 text-right text-sm font-semibold text-purple-700">{item.delay}s</span>
+                    <span className="w-20 text-right text-sm font-semibold text-purple-700">{item.delay === 0 ? "Right away" : `${item.delay}s`}</span>
                   </div>
                 </div>
               </div>

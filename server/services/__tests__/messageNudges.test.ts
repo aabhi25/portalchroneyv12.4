@@ -21,7 +21,10 @@ assert.equal(groupBubblePublishFields("chat", written).messageNudgeEnabled, "tru
 // Always three slots, so a message keeps its number.
 assert.equal(normalizeMessageNudgeItems(null).length, 3);
 assert.equal(normalizeMessageNudgeItems([{ message: "a", delay: 5 }, {}, {}, { message: "d", delay: 5 }]).length, 3);
-assert.deepEqual(normalizeMessageNudgeItems([{ message: "a ", delay: 1 }])[0], { message: "a ", delay: 5 });
+// The first message may show right away (0 s); the others wait at least 5 s after the one before.
+assert.deepEqual(normalizeMessageNudgeItems([{ message: "a ", delay: -3 }])[0], { message: "a ", delay: 0 });
+assert.deepEqual(normalizeMessageNudgeItems([{ message: "a ", delay: 1 }])[0], { message: "a ", delay: 1 });
+assert.equal(normalizeMessageNudgeItems([{ message: "a", delay: 0 }, { message: "b", delay: 0 }])[1].delay, 5);
 assert.equal(normalizeMessageNudgeItems([{ message: "a", delay: 999 }])[0].delay, 120);
 assert.equal(normalizeMessageNudgeItems([{ message: "x".repeat(600), delay: 10 }])[0].message.length, 500);
 assert.equal(normalizeMessageNudgeItems([{ message: 5, delay: "soon" }])[0].delay, 20);

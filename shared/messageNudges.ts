@@ -5,6 +5,8 @@
 export const MESSAGE_NUDGE_SLOTS = 3;
 export const MESSAGE_NUDGE_MAX_CHARS = 500;
 export const MESSAGE_NUDGE_MIN_DELAY = 5;
+/** The first message can show as soon as the page opens; the rest wait at least MESSAGE_NUDGE_MIN_DELAY after the one before. */
+export const MESSAGE_NUDGE_FIRST_MIN_DELAY = 0;
 export const MESSAGE_NUDGE_MAX_DELAY = 120;
 export const MESSAGE_NUDGE_DEFAULT_DELAY = 20;
 
@@ -22,7 +24,7 @@ export function normalizeMessageNudgeItems(raw: unknown): MessageNudgeItem[] {
     return {
       message: typeof item.message === "string" ? item.message.slice(0, MESSAGE_NUDGE_MAX_CHARS) : "",
       delay: Number.isFinite(delay)
-        ? Math.min(MESSAGE_NUDGE_MAX_DELAY, Math.max(MESSAGE_NUDGE_MIN_DELAY, delay))
+        ? Math.min(MESSAGE_NUDGE_MAX_DELAY, Math.max(i === 0 ? MESSAGE_NUDGE_FIRST_MIN_DELAY : MESSAGE_NUDGE_MIN_DELAY, delay))
         : MESSAGE_NUDGE_DEFAULT_DELAY,
     };
   });

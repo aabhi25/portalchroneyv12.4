@@ -4530,9 +4530,15 @@
         else pendingUntilActive.push(fn);
       };
       
+      // Seconds before a nudge; 0 is allowed (the first one can show as soon as the page opens).
+      const nudgeSeconds = (value, fallback) => {
+        const n = parseInt(value, 10);
+        return Number.isFinite(n) && n >= 0 ? n : fallback;
+      };
+
       // Build full message sequence: first message + additional messages
       const allNudgeMessages = [
-        { message: this.config.proactiveNudgeMessage || "Need help finding something? I'm here to assist!", delay: parseInt(this.config.proactiveNudgeDelay) || 30 }
+        { message: this.config.proactiveNudgeMessage || "Need help finding something? I'm here to assist!", delay: nudgeSeconds(this.config.proactiveNudgeDelay, 30) }
       ];
       if (this.config.proactiveNudgeMessages && Array.isArray(this.config.proactiveNudgeMessages)) {
         allNudgeMessages.push(...this.config.proactiveNudgeMessages);
@@ -4796,7 +4802,7 @@
             if (window.innerWidth <= 480) hideOnPhoneSoon();
             console.log('[Hi Chroney] Proactive nudge message', index + 1, 'shown');
             const next = (index + 1) % allNudgeMessages.length;
-            const nextDelay = shownIndexes.has(next) ? NUDGE_REPEAT_GAP_SEC : (parseInt(allNudgeMessages[next].delay, 10) || 30);
+            const nextDelay = shownIndexes.has(next) ? NUDGE_REPEAT_GAP_SEC : nudgeSeconds(allNudgeMessages[next].delay, 30);
             scheduleProactive(next, nextDelay);
           }), delaySec * 1000));
         };
@@ -4807,7 +4813,7 @@
           scheduleProactive((currentMessageIndex + 1) % allNudgeMessages.length, NUDGE_PAUSE_AFTER_CLOSE_SEC);
           console.log('[Hi Chroney] Proactive bubble closed - back in', NUDGE_PAUSE_AFTER_CLOSE_SEC, 's');
         };
-        scheduleProactive(0, parseInt(allNudgeMessages[0].delay, 10) || 30);
+        scheduleProactive(0, nudgeSeconds(allNudgeMessages[0].delay, 30));
         console.log('[Hi Chroney] Proactive nudges repeat until the chat is opened');
       }
       
@@ -5018,7 +5024,7 @@
         // Each new message waits its own delay after the one before it; once all have been shown
         // they go round again every NUDGE_REPEAT_GAP_SEC (on every page) until the chat is opened.
         let lastNudgePosition = -1;
-        const nudgeDelayFor = (item) => nudgesShown.includes(item.index) ? NUDGE_REPEAT_GAP_SEC : (parseInt(item.delay, 10) || 20);
+        const nudgeDelayFor = (item) => nudgesShown.includes(item.index) ? NUDGE_REPEAT_GAP_SEC : nudgeSeconds(item.delay, 20);
         const scheduleNudge = (position, delaySec) => {
           const item = messageNudgeItems[position];
           if (!item) return;
