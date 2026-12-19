@@ -68,8 +68,17 @@ import {
   MessageSquare,
   GitCompare,
   Search,
-  ExternalLink
+  ExternalLink,
+  Percent,
+  Compass,
+  ListChecks,
 } from "lucide-react";
+import { PopupsTimeline, type PopupRow } from "@/components/widget-settings/PopupsTimeline";
+import { ChoiceCards } from "@/components/widget-settings/ChoiceCards";
+import { bubbleStyleOf, bubbleSwitchesFor, type BubbleStyle } from "@shared/popupBubble";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { ToastAction } from "@/components/ui/toast";
+import { popupSectionForFind, readFindParam, type PopupSection } from "@/navigation/settingsIndex";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
@@ -305,7 +314,7 @@ function WhatsappNumberField({
 }
 
 
-export type WidgetSettingsTab = "appearance" | "behavior" | "nudges" | "message-nudges" | "voice" | "avatar" | "shopping" | "embed";
+export type WidgetSettingsTab = "appearance" | "behavior" | "starters" | "popups" | "voice" | "avatar" | "shopping" | "embed";
 
 /** `initialTab` picks the one section shown (each is its own item in Website chat › Settings). */
 export default function WidgetSettings({ initialTab = "appearance" }: { initialTab?: WidgetSettingsTab } = {}) {
@@ -351,7 +360,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const [k12DevSecureCopied, setK12DevSecureCopied] = useState(false);
   const [triggerCopied, setTriggerCopied] = useState(false);
   const [apiCopied, setApiCopied] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // The last change sent, for "Retry" when it couldn't be saved.
+  const lastSaveRef = useRef<Record<string, unknown> | null>(null);
   const [playingVoice, setPlayingVoice] = useState<string | null>(null);
   const [currentAudio, setCurrentAudio] = useState<HTMLAudioElement | null>(null);
   const [conversationStarters, setConversationStarters] = useState<string[]>([]);
@@ -440,11 +451,24 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   // Track active tab for Live Preview visibility
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   
-  // Collapsible section states for Nudges tab
-  const [inactivitySectionOpen, setInactivitySectionOpen] = useState(true);
-  const [proactiveSectionOpen, setProactiveSectionOpen] = useState(true);
-  const [centerBannerSectionOpen, setCenterBannerSectionOpen] = useState(true);
-  const [reengagementSectionOpen, setReengagementSectionOpen] = useState(true);
+  // Pop-ups: one section open at a time (opened from its row in "What a visitor sees" or by search).
+  const [openPopup, setOpenPopup] = useState<PopupSection | null>(() => popupSectionForFind(readFindParam()));
+  const sectionToggle = (key: PopupSection) => (open: boolean) => setOpenPopup(open ? key : null);
+  const autoOpenSectionOpen = openPopup === "auto-open";
+  const setAutoOpenSectionOpen = sectionToggle("auto-open");
+  const proactiveSectionOpen = openPopup === "bubble";
+  const setProactiveSectionOpen = sectionToggle("bubble");
+  const centerBannerSectionOpen = openPopup === "center";
+  const setCenterBannerSectionOpen = sectionToggle("center");
+  const reengagementSectionOpen = openPopup === "second";
+  const setReengagementSectionOpen = sectionToggle("second");
+  const inactivitySectionOpen = openPopup === "inactivity";
+  const setInactivitySectionOpen = sectionToggle("inactivity");
+  const openPopupSection = (key: PopupSection) => {
+    setOpenPopup(key);
+    // After it opens, bring it into view.
+    setTimeout(() => document.querySelector(`[data-popup-section="${key}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
   
   // Expanding message items in timeline
   const [expandedInactivityMsg, setExpandedInactivityMsg] = useState<number | null>(null);
@@ -665,39 +689,75 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
     }
   }, [settings, chatMode]);
 
+  // Only fields that differ from what is saved are sent, so two screens (or two people) changing
+  // different settings never put back each other's old values.
+  const changedFields = (current: Record<string, unknown>, saved: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(current).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(saved[k])));
+
   // Auto-save effect with debouncing
   useEffect(() => {
     if (!settings) return;
     
-    const hasChanges = 
-      chatColor !== settings.chatColor ||
-      chatColorEnd !== settings.chatColorEnd ||
-      widgetHeaderText !== settings.widgetHeaderText ||
-      welcomeMessageType !== settings.welcomeMessageType ||
-      welcomeMessage !== settings.welcomeMessage ||
-      buttonStyle !== settings.buttonStyle ||
-      buttonAnimation !== settings.buttonAnimation ||
-      personality !== settings.personality ||
-      responseLength !== (settings.responseLength || "balanced") ||
-      chatFontSize !== (settings.chatFontSize || "medium") ||
-      widgetWidth !== settings.widgetWidth ||
-      widgetHeight !== settings.widgetHeight ||
-      widgetPosition !== settings.widgetPosition ||
-      bubbleSize !== settings.bubbleSize ||
-      sizePreset !== settings.sizePreset ||
-      pillBottomOffset !== (settings.pillBottomOffset || "20") ||
-      pillSideOffset !== (settings.pillSideOffset || "20") ||
-      panelTopOffset !== (settings.panelTopOffset || "auto") ||
-      autoOpenChat !== settings.autoOpenChat ||
-      autoOpenFrequency !== (settings.autoOpenFrequency || "once") ||
-      (openingSoundEnabled ? "true" : "false") !== (settings.openingSoundEnabled || "true") ||
-      openingSoundStyle !== (settings.openingSoundStyle || "chime") ||
-      voiceSelection !== settings.voiceSelection ||
-      voiceModeStyle !== settings.voiceModeStyle ||
-      chatMode !== settings.chatMode ||
-      footerLabelEnabled !== (settings.footerLabelEnabled || "false") ||
-      footerLabelText !== (settings.footerLabelText || "AI may make mistakes") ||
-      poweredByEnabled !== (settings.poweredByEnabled || "true");
+    const changes = changedFields({
+      chatColor,
+      chatColorEnd,
+      widgetHeaderText,
+      welcomeMessageType,
+      welcomeMessage,
+      buttonStyle,
+      buttonAnimation,
+      personality,
+      responseLength,
+      chatFontSize,
+      widgetWidth,
+      widgetHeight,
+      widgetPosition,
+      bubbleSize,
+      sizePreset,
+      pillBottomOffset,
+      pillSideOffset,
+      panelTopOffset,
+      autoOpenChat,
+      autoOpenFrequency,
+      openingSoundEnabled: (openingSoundEnabled ? "true" : "false"),
+      openingSoundStyle,
+      voiceSelection,
+      voiceModeStyle,
+      chatMode,
+      footerLabelEnabled,
+      footerLabelText,
+      poweredByEnabled,
+    }, {
+      chatColor: settings.chatColor,
+      chatColorEnd: settings.chatColorEnd,
+      widgetHeaderText: settings.widgetHeaderText,
+      welcomeMessageType: settings.welcomeMessageType,
+      welcomeMessage: settings.welcomeMessage,
+      buttonStyle: settings.buttonStyle,
+      buttonAnimation: settings.buttonAnimation,
+      personality: settings.personality,
+      responseLength: (settings.responseLength || "balanced"),
+      chatFontSize: (settings.chatFontSize || "medium"),
+      widgetWidth: settings.widgetWidth,
+      widgetHeight: settings.widgetHeight,
+      widgetPosition: settings.widgetPosition,
+      bubbleSize: settings.bubbleSize,
+      sizePreset: settings.sizePreset,
+      pillBottomOffset: (settings.pillBottomOffset || "20"),
+      pillSideOffset: (settings.pillSideOffset || "20"),
+      panelTopOffset: (settings.panelTopOffset || "auto"),
+      autoOpenChat: settings.autoOpenChat,
+      autoOpenFrequency: (settings.autoOpenFrequency || "once"),
+      openingSoundEnabled: (settings.openingSoundEnabled || "true"),
+      openingSoundStyle: (settings.openingSoundStyle || "chime"),
+      voiceSelection: settings.voiceSelection,
+      voiceModeStyle: settings.voiceModeStyle,
+      chatMode: settings.chatMode,
+      footerLabelEnabled: (settings.footerLabelEnabled || "false"),
+      footerLabelText: (settings.footerLabelText || "AI may make mistakes"),
+      poweredByEnabled: (settings.poweredByEnabled || "true"),
+    });
+    const hasChanges = Object.keys(changes).length > 0;
 
     if (!hasChanges) {
       setSaveStatus("idle");
@@ -706,36 +766,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
     
     const timeoutId = setTimeout(() => {
       setSaveStatus("saving");
-      updateMutation.mutate({ 
-        chatColor, 
-        chatColorEnd, 
-        widgetHeaderText, 
-        welcomeMessageType, 
-        welcomeMessage, 
-        buttonStyle, 
-        buttonAnimation, 
-        personality,
-        responseLength,
-        chatFontSize,
-        footerLabelEnabled,
-        footerLabelText,
-        poweredByEnabled,
-        widgetWidth,
-        widgetHeight,
-        widgetPosition,
-        bubbleSize,
-        sizePreset,
-        pillBottomOffset,
-        pillSideOffset,
-        panelTopOffset,
-        autoOpenChat,
-        autoOpenFrequency,
-        openingSoundEnabled: openingSoundEnabled ? "true" : "false",
-        openingSoundStyle,
-        voiceSelection,
-        voiceModeStyle,
-        chatMode
-      });
+      updateMutation.mutate(changes);
     }, 1500);
 
     return () => clearTimeout(timeoutId);
@@ -745,76 +776,80 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   useEffect(() => {
     if (!settings) return;
     
-    const hasNudgeChanges = 
-      (inactivityNudgeEnabled ? "true" : "false") !== (settings.inactivityNudgeEnabled || "true") ||
-      inactivityNudgeDelay !== (settings.inactivityNudgeDelay || "90") ||
-      inactivityNudgeMessage !== (settings.inactivityNudgeMessage || "Still there? Let me know if you need any help!") ||
-      JSON.stringify(inactivityNudgeMessages) !== JSON.stringify(settings.inactivityNudgeMessages || []) ||
-      (smartNudgeEnabled ? "true" : "false") !== (settings.smartNudgeEnabled || "false") ||
-      (proactiveNudgeEnabled ? "true" : "false") !== (settings.proactiveNudgeEnabled || "true") ||
-      proactiveNudgeDelay !== (settings.proactiveNudgeDelay || "30") ||
-      proactiveNudgeMessage !== (settings.proactiveNudgeMessage || "Need help finding something? I'm here to assist!") ||
-      JSON.stringify(proactiveNudgeMessages) !== JSON.stringify(settings.proactiveNudgeMessages || []) ||
-      (proactiveNudgeRepeat ? "true" : "false") !== (settings.proactiveNudgeRepeat || "false") ||
-      proactiveNudgeBgColor !== (settings.proactiveNudgeBgColor || "#ffffff") ||
-      proactiveNudgeBgColorEnd !== (settings.proactiveNudgeBgColorEnd || "#ffffff") ||
-      proactiveNudgeTextColor !== (settings.proactiveNudgeTextColor || "#1f2937") ||
-      (messageNudgeEnabled ? "true" : "false") !== (settings.messageNudgeEnabled || "false") ||
-      JSON.stringify(messageNudgeItems) !== JSON.stringify(normalizeMessageNudgeItems(settings.messageNudgeItems)) ||
-      (centerBannerEnabled ? "true" : "false") !== (settings.centerBannerEnabled || "false") ||
-      centerBannerDelay !== (settings.centerBannerDelay || "10") ||
-      centerBannerTitle !== (settings.centerBannerTitle || "Need Help?") ||
-      centerBannerDescription !== (settings.centerBannerDescription || "Let me help you find exactly what you're looking for.") ||
-      centerBannerButtonText !== (settings.centerBannerButtonText || "Start Chat") ||
-      (centerBannerShowOnce ? "true" : "false") !== (settings.centerBannerShowOnce || "true") ||
-      centerBannerBackgroundStyle !== (settings.centerBannerBackgroundStyle || "gradient") ||
-      centerBannerStartColor !== (settings.centerBannerStartColor || "#9333ea") ||
-      centerBannerEndColor !== (settings.centerBannerEndColor || "#3b82f6") ||
-      centerBannerTextColor !== (settings.centerBannerTextColor || "white") ||
-      centerBannerImageUrl !== (settings.centerBannerImageUrl || null) ||
-      (reengagementBannerEnabled ? "true" : "false") !== (settings.reengagementBannerEnabled || "false") ||
-      reengagementBannerDelay !== (settings.reengagementBannerDelay || "60") ||
-      reengagementBannerTitle !== (settings.reengagementBannerTitle || "Still looking around?") ||
-      reengagementBannerDescription !== (settings.reengagementBannerDescription || "I'm here whenever you're ready to chat!") ||
-      reengagementBannerButtonText !== (settings.reengagementBannerButtonText || "Chat Now");
+    const nudgeChanges = changedFields({
+      inactivityNudgeEnabled: (inactivityNudgeEnabled ? "true" : "false"),
+      inactivityNudgeDelay,
+      inactivityNudgeMessage,
+      inactivityNudgeMessages,
+      smartNudgeEnabled: (smartNudgeEnabled ? "true" : "false"),
+      proactiveNudgeEnabled: (proactiveNudgeEnabled ? "true" : "false"),
+      proactiveNudgeDelay,
+      proactiveNudgeMessage,
+      proactiveNudgeMessages,
+      proactiveNudgeRepeat: (proactiveNudgeRepeat ? "true" : "false"),
+      proactiveNudgeBgColor,
+      proactiveNudgeBgColorEnd,
+      proactiveNudgeTextColor,
+      messageNudgeEnabled: (messageNudgeEnabled ? "true" : "false"),
+      messageNudgeItems,
+      centerBannerEnabled: (centerBannerEnabled ? "true" : "false"),
+      centerBannerDelay,
+      centerBannerTitle,
+      centerBannerDescription,
+      centerBannerButtonText,
+      centerBannerShowOnce: (centerBannerShowOnce ? "true" : "false"),
+      centerBannerBackgroundStyle,
+      centerBannerStartColor,
+      centerBannerEndColor,
+      centerBannerTextColor,
+      centerBannerImageUrl: centerBannerImageUrl || null,
+      reengagementBannerEnabled: (reengagementBannerEnabled ? "true" : "false"),
+      reengagementBannerDelay,
+      reengagementBannerTitle,
+      reengagementBannerDescription,
+      reengagementBannerButtonText,
+    }, {
+      inactivityNudgeEnabled: (settings.inactivityNudgeEnabled || "true"),
+      inactivityNudgeDelay: (settings.inactivityNudgeDelay || "90"),
+      inactivityNudgeMessage: (settings.inactivityNudgeMessage || "Still there? Let me know if you need any help!"),
+      inactivityNudgeMessages: settings.inactivityNudgeMessages || [],
+      smartNudgeEnabled: (settings.smartNudgeEnabled || "false"),
+      proactiveNudgeEnabled: (settings.proactiveNudgeEnabled || "true"),
+      proactiveNudgeDelay: (settings.proactiveNudgeDelay || "30"),
+      proactiveNudgeMessage: (settings.proactiveNudgeMessage || "Need help finding something? I'm here to assist!"),
+      proactiveNudgeMessages: settings.proactiveNudgeMessages || [],
+      proactiveNudgeRepeat: (settings.proactiveNudgeRepeat || "false"),
+      proactiveNudgeBgColor: (settings.proactiveNudgeBgColor || "#ffffff"),
+      proactiveNudgeBgColorEnd: (settings.proactiveNudgeBgColorEnd || "#ffffff"),
+      proactiveNudgeTextColor: (settings.proactiveNudgeTextColor || "#1f2937"),
+      messageNudgeEnabled: (settings.messageNudgeEnabled || "false"),
+      messageNudgeItems: normalizeMessageNudgeItems(settings.messageNudgeItems),
+      centerBannerEnabled: (settings.centerBannerEnabled || "false"),
+      centerBannerDelay: (settings.centerBannerDelay || "10"),
+      centerBannerTitle: (settings.centerBannerTitle || "Need Help?"),
+      centerBannerDescription: (settings.centerBannerDescription || "Let me help you find exactly what you're looking for."),
+      centerBannerButtonText: (settings.centerBannerButtonText || "Start Chat"),
+      centerBannerShowOnce: (settings.centerBannerShowOnce || "true"),
+      centerBannerBackgroundStyle: (settings.centerBannerBackgroundStyle || "gradient"),
+      centerBannerStartColor: (settings.centerBannerStartColor || "#9333ea"),
+      centerBannerEndColor: (settings.centerBannerEndColor || "#3b82f6"),
+      centerBannerTextColor: (settings.centerBannerTextColor || "white"),
+      centerBannerImageUrl: (settings.centerBannerImageUrl || null),
+      reengagementBannerEnabled: (settings.reengagementBannerEnabled || "false"),
+      reengagementBannerDelay: (settings.reengagementBannerDelay || "60"),
+      reengagementBannerTitle: (settings.reengagementBannerTitle || "Still looking around?"),
+      reengagementBannerDescription: (settings.reengagementBannerDescription || "I'm here whenever you're ready to chat!"),
+      reengagementBannerButtonText: (settings.reengagementBannerButtonText || "Chat Now"),
+    });
+    // A removed banner picture is cleared by its own button, not here.
+    if (nudgeChanges.centerBannerImageUrl === null) delete nudgeChanges.centerBannerImageUrl;
+    const hasNudgeChanges = Object.keys(nudgeChanges).length > 0;
 
     if (!hasNudgeChanges) return;
     
     const timeoutId = setTimeout(() => {
       setSaveStatus("saving");
-      updateMutation.mutate({ 
-        inactivityNudgeEnabled: inactivityNudgeEnabled ? "true" : "false",
-        inactivityNudgeDelay,
-        inactivityNudgeMessage,
-        inactivityNudgeMessages,
-        smartNudgeEnabled: smartNudgeEnabled ? "true" : "false",
-        proactiveNudgeEnabled: proactiveNudgeEnabled ? "true" : "false",
-        proactiveNudgeDelay,
-        proactiveNudgeMessage,
-        proactiveNudgeMessages,
-        proactiveNudgeRepeat: proactiveNudgeRepeat ? "true" : "false",
-        proactiveNudgeBgColor,
-        proactiveNudgeBgColorEnd,
-        proactiveNudgeTextColor,
-        messageNudgeEnabled: messageNudgeEnabled ? "true" : "false",
-        messageNudgeItems,
-        centerBannerEnabled: centerBannerEnabled ? "true" : "false",
-        centerBannerDelay,
-        centerBannerTitle,
-        centerBannerDescription,
-        centerBannerButtonText,
-        centerBannerShowOnce: centerBannerShowOnce ? "true" : "false",
-        centerBannerBackgroundStyle,
-        centerBannerStartColor,
-        centerBannerEndColor,
-        centerBannerTextColor,
-        centerBannerImageUrl: centerBannerImageUrl || undefined,
-        reengagementBannerEnabled: reengagementBannerEnabled ? "true" : "false",
-        reengagementBannerDelay,
-        reengagementBannerTitle,
-        reengagementBannerDescription,
-        reengagementBannerButtonText
-      });
+      updateMutation.mutate(nudgeChanges);
     }, 1500);
 
     return () => clearTimeout(timeoutId);
@@ -959,6 +994,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
       addToCartEnabled?: string;
       tryOnEnabled?: string;
     }) => {
+      lastSaveRef.current = data;
       const response = await fetch("/api/widget-settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -981,9 +1017,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
       setTimeout(() => setSaveStatus("idle"), 2000);
     },
     onError: (error: Error) => {
-      setSaveStatus("idle");
+      setSaveStatus("error");
       toast({
-        title: "Error",
+        title: "Couldn't save",
         description: error.message,
         variant: "destructive",
       });
@@ -1549,6 +1585,138 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
     }
   };
 
+  // ---------- Pop-ups: what a visitor sees without asking ----------
+  const onPopups = activeTab === "popups";
+  const { data: urgencyOffers } = useQuery<Array<{ isEnabled: boolean }>>({ queryKey: ["/api/urgency-offer-settings"], enabled: onPopups, retry: false });
+  const { data: exitOffer } = useQuery<{ isEnabled?: boolean } | null>({ queryKey: ["/api/exit-intent-settings"], enabled: onPopups, retry: false });
+  const { data: idleOffer } = useQuery<{ isEnabled?: boolean } | null>({ queryKey: ["/api/idle-timeout-settings"], enabled: onPopups, retry: false });
+  const { data: guidanceCampaigns } = useQuery<Array<{ isActive: string }>>({ queryKey: ["/api/guidance-campaigns"], enabled: onPopups, retry: false });
+
+  const bubbleStyle: BubbleStyle = bubbleStyleOf({ messageNudgeEnabled, proactiveNudgeEnabled });
+  const writtenChatMessages = messageNudgeItems.filter((i) => i.message.trim());
+  const simpleMessages = [{ message: proactiveNudgeMessage, delay: parseInt(proactiveNudgeDelay, 10) || 30 }, ...proactiveNudgeMessages]
+    .filter((m) => m.message.trim());
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  // Copies, never moves: the other list stays as it is.
+  const copySimpleToChat = () => setMessageNudgeItems(normalizeMessageNudgeItems(simpleMessages.slice(0, 3)));
+  const copyChatToSimple = () => {
+    if (!writtenChatMessages.length) return;
+    setProactiveNudgeMessage(writtenChatMessages[0].message.slice(0, 100));
+    setProactiveNudgeDelay(String(Math.min(60, Math.max(5, writtenChatMessages[0].delay))));
+    setProactiveNudgeMessages(writtenChatMessages.slice(1, 5).map((i) => ({ message: i.message.slice(0, 100), delay: i.delay })));
+  };
+  const chooseBubbleStyle = (style: BubbleStyle) => {
+    // Chat messages with none written show nothing: start from the Simple bubble's text.
+    if (style === "chat" && !writtenChatMessages.length && simpleMessages.length) copySimpleToChat();
+    const sw = bubbleSwitchesFor(style);
+    setMessageNudgeEnabled(sw.messageNudgeEnabled);
+    setProactiveNudgeEnabled(sw.proactiveNudgeEnabled);
+  };
+  const copyOtherList = async (from: "simple" | "chat") => {
+    const replacing = from === "simple" ? writtenChatMessages.length > 0 : simpleMessages.length > 0;
+    if (replacing && !(await confirmDialog({
+      title: from === "simple" ? "Replace your Chat messages?" : "Replace your Simple bubble messages?",
+      text: from === "simple"
+        ? "Your Simple bubble messages (the first 3) take the place of the Chat messages."
+        : "Your Chat messages take the place of the Simple bubble messages, cut to 100 characters each.",
+      confirmLabel: "Replace",
+    }))) return;
+    if (from === "simple") copySimpleToChat(); else copyChatToSimple();
+  };
+  const unusedBubbleNote = (() => {
+    const line = (text: string, from?: "simple" | "chat") => (
+      <p className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-[13px] text-gray-600" data-testid="text-bubble-unused">
+        {text}
+        {from && <button type="button" className="font-medium text-purple-700 hover:underline" onClick={() => copyOtherList(from)}>Use them here</button>}
+      </p>
+    );
+    if (bubbleStyle === "chat" && simpleMessages.length) return line(`Your ${plural(simpleMessages.length, "Simple bubble message")} ${simpleMessages.length === 1 ? "is" : "are"} kept but not used.`, "simple");
+    if (bubbleStyle === "simple" && writtenChatMessages.length) return line(`Your ${plural(writtenChatMessages.length, "Chat message")} ${writtenChatMessages.length === 1 ? "is" : "are"} kept but not used.`, "chat");
+    if (bubbleStyle === "off" && (simpleMessages.length || writtenChatMessages.length)) return line("Your messages are kept, ready for when you turn the bubble back on.");
+    return null;
+  })();
+
+  const autoOpenOn = autoOpenChat !== "off" && autoOpenChat !== "false";
+  const autoOpenStatus = !autoOpenOn ? "Off" : `${
+    autoOpenChat === "desktop" ? "On computers" : autoOpenChat === "mobile" ? "On phones" : "On computers and phones"
+  } · ${autoOpenFrequency === "always" ? "every page" : "first visit only"}`;
+
+  const bubbleRow: { status: string; warning: boolean; when: string } = (() => {
+    if (bubbleStyle === "off") return { status: "Off", warning: false, when: "by the button" };
+    if (bubbleStyle === "simple") {
+      return { status: `Simple bubble · ${plural(simpleMessages.length, "message")}`, warning: simpleMessages.length === 0, when: `after ${proactiveNudgeDelay}s` };
+    }
+    if (chatMode === "voice-only") return { status: "Chat messages don't show while the chat is voice-only", warning: true, when: "by the button" };
+    if (!writtenChatMessages.length) return { status: "Chat messages · none written, so nothing shows", warning: true, when: "by the button" };
+    return { status: `Chat messages · ${writtenChatMessages.length}`, warning: false, when: `after ${writtenChatMessages[0].delay}s` };
+  })();
+
+  const offersOn = [
+    urgencyOffers?.some((c) => c.isEnabled) ? "buying signs" : null,
+    exitOffer?.isEnabled ? "leaving" : null,
+    idleOffer?.isEnabled ? "going quiet" : null,
+  ].filter(Boolean) as string[];
+  const guidanceOn = (guidanceCampaigns ?? []).filter((c) => c.isActive === "true").length;
+  const startersReady = conversationStartersEnabled && conversationStarters.length > 0;
+
+  const popupRows: PopupRow[] = [
+    { id: "auto-open", when: "on arrival", label: "Chat opens by itself", icon: MessageSquareText, on: autoOpenOn, status: autoOpenStatus, onOpen: () => openPopupSection("auto-open") },
+    { id: "bubble", when: bubbleRow.when, label: "Bubble by the chat button", icon: MessageCircle, on: bubbleStyle !== "off", status: bubbleRow.status, warning: bubbleRow.warning, onOpen: () => openPopupSection("bubble") },
+    {
+      id: "starters-on-button", when: "with the button", label: "Starter questions above the button", icon: ListChecks, on: showStartersOnPill,
+      status: !showStartersOnPill ? "Off" : startersReady ? plural(conversationStarters.length, "question") : "No starter questions to show",
+      warning: showStartersOnPill && !startersReady,
+      toggle: (v) => { setShowStartersOnPill(v); saveShowStartersOnPill(v); },
+    },
+    { id: "center", when: `after ${centerBannerDelay}s`, label: "Banner in the middle", icon: Sparkles, on: centerBannerEnabled,
+      status: centerBannerEnabled ? `"${centerBannerTitle}" · ${centerBannerShowOnce ? "once per visit" : "every page"}` : "Off", onOpen: () => openPopupSection("center") },
+    { id: "second", when: "after closing it", label: "Second banner", icon: RefreshCw, on: reengagementBannerEnabled,
+      status: !reengagementBannerEnabled ? "Off" : centerBannerEnabled ? `${reengagementBannerDelay}s after the banner in the middle is closed` : "Needs the banner in the middle",
+      warning: reengagementBannerEnabled && !centerBannerEnabled, onOpen: () => openPopupSection("second") },
+    { id: "offers", when: "leaving, quiet", label: "Offers", icon: Percent, on: offersOn.length > 0,
+      status: offersOn.length ? `On when ${offersOn.join(", ")}` : "Off", href: "/admin/smart-discounts" },
+    { id: "guidance", when: "chosen pages", label: "Help on chosen pages", icon: Compass, on: guidanceOn > 0,
+      status: guidanceOn ? `${plural(guidanceOn, "campaign")} on` : "Off", href: "/guidance-campaigns" },
+    { id: "inactivity", when: "in the chat", label: '"Still there?" message', icon: Bell, on: inactivityNudgeEnabled,
+      status: inactivityNudgeEnabled ? `After ${inactivityNudgeDelay}s without a reply · once per chat` : "Off", onOpen: () => openPopupSection("inactivity") },
+  ];
+  const popupNotes: string[] = [];
+  if (autoOpenOn) popupNotes.push("When the chat opens by itself, the bubble and banners stop for that visit.");
+
+  const anyPopupOn = autoOpenOn || bubbleStyle !== "off" || showStartersOnPill || centerBannerEnabled || reengagementBannerEnabled || inactivityNudgeEnabled;
+  const turnAllPopupsOff = async () => {
+    if (!(await confirmDialog({
+      title: "Turn all pop-ups off?",
+      text: 'The chat opening by itself, the bubble, starter questions above the button, both banners and the "Still there?" message all stop. Your messages are kept. Offers and Help on chosen pages stay as they are.',
+      confirmLabel: "Turn all off",
+    }))) return;
+    const before = { autoOpenChat, messageNudgeEnabled, proactiveNudgeEnabled, showStartersOnPill, centerBannerEnabled, reengagementBannerEnabled, inactivityNudgeEnabled };
+    const apply = (v: typeof before) => {
+      setAutoOpenChat(v.autoOpenChat);
+      setMessageNudgeEnabled(v.messageNudgeEnabled);
+      setProactiveNudgeEnabled(v.proactiveNudgeEnabled);
+      if (v.showStartersOnPill !== showStartersOnPill) { setShowStartersOnPill(v.showStartersOnPill); saveShowStartersOnPill(v.showStartersOnPill); }
+      setCenterBannerEnabled(v.centerBannerEnabled);
+      setReengagementBannerEnabled(v.reengagementBannerEnabled);
+      setInactivityNudgeEnabled(v.inactivityNudgeEnabled);
+    };
+    apply({ autoOpenChat: "off", messageNudgeEnabled: false, proactiveNudgeEnabled: false, showStartersOnPill: false, centerBannerEnabled: false, reengagementBannerEnabled: false, inactivityNudgeEnabled: false });
+    toast({
+      title: "All pop-ups are off",
+      action: (
+        <ToastAction altText="Undo" onClick={() => {
+          setAutoOpenChat(before.autoOpenChat);
+          setMessageNudgeEnabled(before.messageNudgeEnabled);
+          setProactiveNudgeEnabled(before.proactiveNudgeEnabled);
+          if (before.showStartersOnPill) { setShowStartersOnPill(true); saveShowStartersOnPill(true); }
+          setCenterBannerEnabled(before.centerBannerEnabled);
+          setReengagementBannerEnabled(before.reengagementBannerEnabled);
+          setInactivityNudgeEnabled(before.inactivityNudgeEnabled);
+        }}>Undo</ToastAction>
+      ),
+    });
+  };
+
   if (isLoading) {
     return (
       <div className="flex-1 overflow-auto bg-gradient-to-br from-gray-50 via-purple-50/30 to-blue-50/30 flex items-center justify-center">
@@ -1592,6 +1760,20 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   <span className="text-sm text-gray-600">Saved</span>
                 </>
               )}
+              {saveStatus === "error" && (
+                <>
+                  <div className="w-2 h-2 rounded-full bg-red-500"></div>
+                  <span className="text-sm text-red-700">Couldn't save</span>
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-purple-700 hover:underline"
+                    onClick={() => { if (lastSaveRef.current) { setSaveStatus("saving"); updateMutation.mutate(lastSaveRef.current); } }}
+                    data-testid="button-retry-save"
+                  >
+                    Retry
+                  </button>
+                </>
+              )}
               {saveStatus === "idle" && (
                 <>
                   <div className="w-2 h-2 rounded-full bg-green-500"></div>
@@ -1614,7 +1796,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
               <Settings2 className="w-4 h-4" />
               <span className="hidden sm:inline">Behavior</span>
             </TabsTrigger>
-            <TabsTrigger value="nudges" className="flex items-center gap-2 rounded-lg data-[state=active]:bg-gradient-to-r data-[state=active]:from-purple-200 data-[state=active]:to-blue-100 data-[state=active]:text-purple-900 data-[state=active]:font-semibold">
+            <TabsTrigger value="popups" className="flex items-center gap-2 rounded-lg data-[state=active]:bg-gradient-to-r data-[state=active]:from-purple-200 data-[state=active]:to-blue-100 data-[state=active]:text-purple-900 data-[state=active]:font-semibold">
               <Bell className="w-4 h-4" />
               <span className="hidden sm:inline">Nudges</span>
             </TabsTrigger>
@@ -1642,7 +1824,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
             <div className={`space-y-6 ${(activeTab !== "appearance" && activeTab !== "avatar") ? "lg:col-span-2" : ""}`}>
               {/* Style Tab */}
               <TabsContent value="appearance" className="space-y-4 mt-4">
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="appearance-colours" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Colors & Branding</CardTitle>
                     <CardDescription>Customize colors to match your brand</CardDescription>
@@ -1800,7 +1982,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="appearance-button" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Button Style</CardTitle>
                     <CardDescription>Choose your chat button appearance</CardDescription>
@@ -1870,7 +2052,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Widget Size & Position Card */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="appearance-size" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       <Maximize2 className="w-5 h-5" />
@@ -2073,7 +2255,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* WhatsApp Launcher Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="appearance-launcher" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-lg bg-green-100 flex items-center justify-center">
@@ -2257,7 +2439,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Left Column */}
                   <div className="space-y-4">
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="welcome-message" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Welcome Message</CardTitle>
                     <CardDescription>First impression matters</CardDescription>
@@ -2319,7 +2501,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="welcome-personality" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">AI Personality</CardTitle>
                     <CardDescription>How should {brandShort()} interact?</CardDescription>
@@ -2356,7 +2538,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="welcome-length" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Response Length</CardTitle>
                     <CardDescription>Control how detailed AI responses are</CardDescription>
@@ -2391,154 +2573,104 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-lg border border-gray-200 bg-white">
-                  <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
-                    <CardTitle className="text-lg">Chat Behavior</CardTitle>
-                    <CardDescription>Control how the chat widget appears</CardDescription>
-                  </CardHeader>
-                  <CardContent className="pt-6">
-                    <div className="space-y-3">
-                      <div className="space-y-1">
-                        <Label htmlFor="auto-open-chat" className="text-base font-semibold">
-                          Auto-Open Chat
-                        </Label>
-                        <p className="text-sm text-gray-600">
-                          Automatically open the chat window when the page loads
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        {[
-                          { id: "off", label: "Off", desc: "Never auto-open" },
-                          { id: "desktop", label: "Desktop Only", desc: "Auto-open on desktop" },
-                          { id: "mobile", label: "Mobile Only", desc: "Auto-open on mobile" },
-                          { id: "both", label: "Both", desc: "Auto-open everywhere" },
-                        ].map((option) => (
-                          <button
-                            key={option.id}
-                            onClick={() => setAutoOpenChat(option.id)}
-                            className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
-                              (autoOpenChat === option.id || 
-                               (autoOpenChat === "true" && option.id === "both") ||
-                               (autoOpenChat === "false" && option.id === "off"))
-                                ? "border-purple-600 bg-purple-50 shadow-lg" 
-                                : "border-gray-200 hover:border-purple-300 bg-white"
-                            }`}
-                          >
-                            <div className="flex flex-col items-center gap-1">
-                              <span className="text-xs font-semibold text-gray-700">{option.label}</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                      
-                      {/* Auto-Open Frequency - only show when auto-open is enabled */}
-                      {autoOpenChat !== "off" && autoOpenChat !== "false" && (
-                        <div className="mt-4 pt-4 border-t border-gray-100">
-                          <div className="space-y-1 mb-3">
-                            <Label className="text-sm font-semibold">
-                              Auto-Open Frequency
-                            </Label>
-                            <p className="text-xs text-gray-500">
-                              How often should the chat auto-open for visitors?
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => setAutoOpenFrequency("once")}
-                              className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
-                                autoOpenFrequency === "once"
-                                  ? "border-purple-600 bg-purple-50 shadow-lg" 
-                                  : "border-gray-200 hover:border-purple-300 bg-white"
-                              }`}
-                            >
-                              <div className="flex flex-col items-center gap-1">
-                                <span className="text-xs font-semibold text-gray-700">Once Per Visitor</span>
-                                <span className="text-[10px] text-gray-500">First visit only</span>
-                              </div>
-                            </button>
-                            <button
-                              onClick={() => setAutoOpenFrequency("always")}
-                              className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
-                                autoOpenFrequency === "always"
-                                  ? "border-purple-600 bg-purple-50 shadow-lg" 
-                                  : "border-gray-200 hover:border-purple-300 bg-white"
-                              }`}
-                            >
-                              <div className="flex flex-col items-center gap-1">
-                                <span className="text-xs font-semibold text-gray-700">Every Page Load</span>
-                                <span className="text-[10px] text-gray-500">Always auto-open</span>
-                              </div>
-                            </button>
-                          </div>
-                          <p className="text-xs text-gray-400 mt-2 italic">
-                            Note: If a visitor closes the chat, it stays closed for that session
-                          </p>
-                        </div>
-                      )}
-                      
-                      {/* Opening Sound Toggle */}
-                      <div className="mt-4 pt-4 border-t border-gray-100">
-                        <div className="flex items-center justify-between p-4 rounded-xl bg-gradient-to-r from-purple-50/30 to-pink-50/30 border border-purple-100">
-                          <div className="space-y-1">
-                            <Label htmlFor="opening-sound" className="text-sm font-semibold cursor-pointer flex items-center gap-2">
-                              <Volume2 className="w-4 h-4 text-purple-600" />
-                              AI Activation Sound
-                            </Label>
-                            <p className="text-xs text-gray-500">
-                              Play a sound when chat opens
-                            </p>
-                          </div>
-                          <Switch
-                            id="opening-sound"
-                            checked={openingSoundEnabled}
-                            onCheckedChange={setOpeningSoundEnabled}
-                          />
-                        </div>
-                        
-                        {/* Sound Style Selector - only show when sound is enabled */}
-                        {openingSoundEnabled && (
-                          <div className="mt-3 p-4 rounded-xl bg-gray-50/50">
-                            <Label className="text-xs font-semibold text-gray-700 mb-2 block">
-                              Sound Style
-                            </Label>
-                            <div className="grid grid-cols-3 gap-2">
-                              {[
-                                { id: "chime", label: "Chime", desc: "Rising shimmer" },
-                                { id: "bell", label: "Bell", desc: "Elegant tone" },
-                                { id: "pop", label: "Pop", desc: "Quick & modern" },
-                              ].map((sound) => (
-                                <button
-                                  key={sound.id}
-                                  onClick={() => setOpeningSoundStyle(sound.id)}
-                                  className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
-                                    openingSoundStyle === sound.id
-                                      ? "border-purple-600 bg-purple-50 shadow-lg" 
-                                      : "border-gray-200 hover:border-purple-300 bg-white"
-                                  }`}
-                                >
-                                  <div className="flex flex-col items-center gap-1">
-                                    <span className="text-xs font-semibold text-gray-700">{sound.label}</span>
-                                    <span className="text-[10px] text-gray-500">{sound.desc}</span>
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
                   </div>
 
                   {/* Right Column */}
                   <div className="space-y-4">
+                {/* Language Selector Card */}
+                <Card data-find="welcome-languages" className="shadow-lg border border-gray-200 bg-white">
+                  <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <Globe className="w-5 h-5 text-purple-600" />
+                      Language Selector
+                    </CardTitle>
+                    <CardDescription>Allow visitors to choose their preferred language</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4 pt-6">
+                    <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
+                      <div className="space-y-1">
+                        <Label htmlFor="language-selector" className="text-base font-semibold cursor-pointer">
+                          Enable Language Selector
+                        </Label>
+                        <p className="text-sm text-gray-600">
+                          Show a language dropdown in the chat header
+                        </p>
+                      </div>
+                      <Switch
+                        id="language-selector"
+                        checked={languageSelectorEnabled}
+                        onCheckedChange={(checked) => {
+                          setLanguageSelectorEnabled(checked);
+                          updateMutation.mutate({
+                            languageSelectorEnabled: checked ? 'true' : 'false',
+                            availableLanguages: JSON.stringify(selectedLanguages)
+                          });
+                        }}
+                      />
+                    </div>
+                    
+                    {languageSelectorEnabled && (
+                      <div className="space-y-3">
+                        <Label className="text-sm font-semibold text-gray-700">
+                          Available Languages
+                        </Label>
+                        <p className="text-xs text-gray-500">
+                          Select which languages visitors can choose from. Auto-detect is recommended.
+                        </p>
+                        <div className="grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto p-2 border rounded-lg bg-gray-50">
+                          {AVAILABLE_LANGUAGES.map((lang) => (
+                            <div
+                              key={lang.code}
+                              className={`flex items-center space-x-2 p-2 rounded-lg cursor-pointer transition-all ${
+                                selectedLanguages.includes(lang.code)
+                                  ? 'bg-purple-100 border border-purple-300'
+                                  : 'bg-white border border-gray-200 hover:border-purple-200'
+                              }`}
+                              onClick={() => {
+                                const newSelection = selectedLanguages.includes(lang.code)
+                                  ? selectedLanguages.filter(l => l !== lang.code)
+                                  : [...selectedLanguages, lang.code];
+                                if (newSelection.length > 0) {
+                                  setSelectedLanguages(newSelection);
+                                  updateMutation.mutate({
+                                    languageSelectorEnabled: 'true',
+                                    availableLanguages: JSON.stringify(newSelection)
+                                  });
+                                }
+                              }}
+                            >
+                              <Checkbox
+                                checked={selectedLanguages.includes(lang.code)}
+                                className="pointer-events-none"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="text-sm font-medium truncate">{lang.name}</div>
+                                <div className="text-xs text-gray-500 truncate">{lang.nativeName}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-xs text-gray-500 text-center">
+                          {selectedLanguages.length} language{selectedLanguages.length !== 1 ? 's' : ''} selected
+                        </p>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+                
+                  </div>
+                </div>
+              </TabsContent>
+
+              {/* Starter questions: suggested questions when the chat is empty */}
+              <TabsContent value="starters" className="mt-4">
+                <div className="max-w-3xl space-y-4">
                 {/* Conversation Starters Card */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="starters-list" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       <Sparkles className="w-5 h-5 text-purple-600" />
-                      AI Conversation Starters
+                      Starter questions
                     </CardTitle>
                     <CardDescription>Help users start conversations with suggested questions</CardDescription>
                   </CardHeader>
@@ -2563,25 +2695,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                       />
                     </div>
                     
-                    {/* Show on Chat Bubble Toggle */}
-                    <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50/50">
-                      <div className="space-y-1">
-                        <Label htmlFor="show-starters-on-pill" className="text-base font-semibold cursor-pointer">
-                          Show on Chat Bubble
-                        </Label>
-                        <p className="text-sm text-gray-600">
-                          Display starters above the chat button when chat is closed
-                        </p>
-                      </div>
-                      <Switch
-                        id="show-starters-on-pill"
-                        checked={showStartersOnPill}
-                        onCheckedChange={(checked) => {
-                          setShowStartersOnPill(checked);
-                          saveShowStartersOnPill(checked);
-                        }}
-                      />
-                    </div>
+                    <p className="text-xs text-gray-500">
+                      To show them above the chat button too, use <a href="/admin/website/settings/popups?find=popups-row-starters-on-button" className="text-purple-700 hover:underline">Pop-ups</a>.
+                    </p>
 
                     {/* Starters List with Edit/Delete Controls */}
                     {conversationStarters.length > 0 && (
@@ -2716,385 +2832,221 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
                 
-                {/* Language Selector Card */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
-                  <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <Globe className="w-5 h-5 text-purple-600" />
-                      Language Selector
-                    </CardTitle>
-                    <CardDescription>Allow visitors to choose their preferred language</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4 pt-6">
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
-                      <div className="space-y-1">
-                        <Label htmlFor="language-selector" className="text-base font-semibold cursor-pointer">
-                          Enable Language Selector
-                        </Label>
-                        <p className="text-sm text-gray-600">
-                          Show a language dropdown in the chat header
-                        </p>
-                      </div>
-                      <Switch
-                        id="language-selector"
-                        checked={languageSelectorEnabled}
-                        onCheckedChange={(checked) => {
-                          setLanguageSelectorEnabled(checked);
-                          updateMutation.mutate({
-                            languageSelectorEnabled: checked ? 'true' : 'false',
-                            availableLanguages: JSON.stringify(selectedLanguages)
-                          });
-                        }}
-                      />
-                    </div>
-                    
-                    {languageSelectorEnabled && (
-                      <div className="space-y-3">
-                        <Label className="text-sm font-semibold text-gray-700">
-                          Available Languages
-                        </Label>
-                        <p className="text-xs text-gray-500">
-                          Select which languages visitors can choose from. Auto-detect is recommended.
-                        </p>
-                        <div className="grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto p-2 border rounded-lg bg-gray-50">
-                          {AVAILABLE_LANGUAGES.map((lang) => (
-                            <div
-                              key={lang.code}
-                              className={`flex items-center space-x-2 p-2 rounded-lg cursor-pointer transition-all ${
-                                selectedLanguages.includes(lang.code)
-                                  ? 'bg-purple-100 border border-purple-300'
-                                  : 'bg-white border border-gray-200 hover:border-purple-200'
-                              }`}
-                              onClick={() => {
-                                const newSelection = selectedLanguages.includes(lang.code)
-                                  ? selectedLanguages.filter(l => l !== lang.code)
-                                  : [...selectedLanguages, lang.code];
-                                if (newSelection.length > 0) {
-                                  setSelectedLanguages(newSelection);
-                                  updateMutation.mutate({
-                                    languageSelectorEnabled: 'true',
-                                    availableLanguages: JSON.stringify(newSelection)
-                                  });
-                                }
-                              }}
-                            >
-                              <Checkbox
-                                checked={selectedLanguages.includes(lang.code)}
-                                className="pointer-events-none"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium truncate">{lang.name}</div>
-                                <div className="text-xs text-gray-500 truncate">{lang.nativeName}</div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <p className="text-xs text-gray-500 text-center">
-                          {selectedLanguages.length} language{selectedLanguages.length !== 1 ? 's' : ''} selected
-                        </p>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                
-                {/* Visual Search Settings Card - Only show if visual search is enabled */}
-                {settings?.visualSearchEnabled && (
-                  <Card className="shadow-lg border border-gray-200 bg-white">
-                    <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
-                      <CardTitle className="text-lg flex items-center gap-2">
-                        📷 Visual Product Search
-                      </CardTitle>
-                      <CardDescription>Configure how image-based product search works</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4 pt-6">
-                      <div className="space-y-3">
-                        <Label className="text-sm font-semibold text-gray-700 flex items-center justify-between">
-                          <span>Minimum Match Threshold</span>
-                          <span className="text-purple-600 font-bold text-lg">{visualSimilarityThreshold}%</span>
-                        </Label>
-                        <p className="text-xs text-gray-500">
-                          Only show products with similarity score above this threshold
-                        </p>
-                        <div className="px-2">
-                          <Slider
-                            value={[parseInt(visualSimilarityThreshold)]}
-                            onValueChange={(value) => {
-                              const newValue = String(value[0]);
-                              setVisualSimilarityThreshold(newValue);
-                            }}
-                            onValueCommit={(value) => {
-                              updateMutation.mutate({
-                                visualSimilarityThreshold: String(value[0])
-                              });
-                            }}
-                            min={0}
-                            max={100}
-                            step={5}
-                            className="w-full"
-                          />
-                        </div>
-                        <div className="flex justify-between text-xs text-gray-400 px-2">
-                          <span>0% (Show all)</span>
-                          <span>50%</span>
-                          <span>100% (Exact)</span>
-                        </div>
-                        <div className="mt-4 p-3 rounded-lg bg-purple-50 border border-purple-100">
-                          <p className="text-xs text-purple-700">
-                            💡 <strong>Tip:</strong> Higher threshold = fewer but more accurate matches. 
-                            Lower threshold = more matches including similar products.
-                          </p>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
-                
-                {/* Product Page AI Widget Mode Card */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
-                  <Collapsible open={productPageSectionOpen} onOpenChange={setProductPageSectionOpen}>
-                    <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
-                      <div className="flex items-center justify-between">
-                        <div 
-                          className="flex-1 cursor-pointer" 
-                          onClick={() => setProductPageSectionOpen(!productPageSectionOpen)}
-                        >
-                          <CardTitle className="text-lg flex items-center gap-2">
-                            {productPageSectionOpen ? (
-                              <ChevronDown className="w-4 h-4 text-purple-600" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4 text-purple-600" />
-                            )}
-                            <Sparkles className="w-5 h-5 text-purple-600" />
-                            Product Page AI Mode
-                          </CardTitle>
-                          <CardDescription className="mt-1">
-                            Show AI-powered product assistant on ecommerce product pages
-                          </CardDescription>
-                        </div>
-                        <Switch
-                          checked={productPageModeEnabled}
-                          onCheckedChange={(checked) => {
-                            setProductPageModeEnabled(checked);
-                            updateMutation.mutate({
-                              productPageModeEnabled: checked ? 'true' : 'false'
-                            });
-                          }}
-                        />
-                      </div>
-                    </CardHeader>
-                    <CollapsibleContent>
-                      {productPageModeEnabled && (
-                        <CardContent className="space-y-4 pt-6">
-                          <p className="text-sm text-gray-600 mb-4">
-                            When enabled, the widget automatically detects product pages on Shopify, WooCommerce, and other platforms to show contextual AI features.
-                          </p>
-                          
-                          {/* AI Trivia Toggle */}
-                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
-                            <div className="space-y-1">
-                              <Label htmlFor="show-ai-trivia" className="text-base font-semibold cursor-pointer">
-                                AI Trivia
-                              </Label>
-                              <p className="text-sm text-gray-600">
-                                Show AI-generated fun facts about the product to spark interest
-                              </p>
-                            </div>
-                            <Switch
-                              id="show-ai-trivia"
-                              checked={showAiTrivia}
-                              onCheckedChange={(checked) => {
-                                setShowAiTrivia(checked);
-                                updateMutation.mutate({
-                                  showAiTrivia: checked ? 'true' : 'false'
-                                });
-                              }}
-                            />
-                          </div>
-                          
-                          {/* Suggested Questions Toggle */}
-                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
-                            <div className="space-y-1">
-                              <Label htmlFor="show-suggested-questions" className="text-base font-semibold cursor-pointer">
-                                Suggested Questions
-                              </Label>
-                              <p className="text-sm text-gray-600">
-                                Display floating question bubbles that customers can tap to ask
-                              </p>
-                            </div>
-                            <Switch
-                              id="show-suggested-questions"
-                              checked={showSuggestedQuestions}
-                              onCheckedChange={(checked) => {
-                                setShowSuggestedQuestions(checked);
-                                updateMutation.mutate({
-                                  showSuggestedQuestions: checked ? 'true' : 'false'
-                                });
-                              }}
-                            />
-                          </div>
-                          
-                          {/* Review Summary Toggle */}
-                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
-                            <div className="space-y-1">
-                              <Label htmlFor="show-review-summary" className="text-base font-semibold cursor-pointer">
-                                Review Summary
-                              </Label>
-                              <p className="text-sm text-gray-600">
-                                Show "Summarize reviews" button to generate AI summaries of customer feedback
-                              </p>
-                            </div>
-                            <Switch
-                              id="show-review-summary"
-                              checked={showReviewSummary}
-                              onCheckedChange={(checked) => {
-                                setShowReviewSummary(checked);
-                                updateMutation.mutate({
-                                  showReviewSummary: checked ? 'true' : 'false'
-                                });
-                              }}
-                            />
-                          </div>
-                          
-                          {/* Preview/Info Box */}
-                          <div className="mt-4 p-4 rounded-lg bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-100">
-                            <p className="text-sm text-purple-800 font-medium mb-2">
-                              How it works:
-                            </p>
-                            <ul className="text-xs text-purple-700 space-y-1 list-disc pl-4">
-                              <li>Widget auto-detects product pages via URL patterns and page data</li>
-                              <li>Supports Shopify, WooCommerce, Magento, BigCommerce, and custom stores</li>
-                              <li>Uses existing assistant name, colors, and theme from your settings</li>
-                              <li>Falls back to regular chatbot on non-product pages</li>
-                            </ul>
-                          </div>
-                        </CardContent>
-                      )}
-                    </CollapsibleContent>
-                  </Collapsible>
-                </Card>
-                  </div>
                 </div>
               </TabsContent>
 
-              {/* Nudges Tab - Redesigned */}
-              <TabsContent value="message-nudges" className="mt-4">
-                <MessageNudgesCard
-                  enabled={messageNudgeEnabled}
-                  onEnabledChange={setMessageNudgeEnabled}
-                  items={messageNudgeItems}
-                  onItemsChange={setMessageNudgeItems}
-                />
-              </TabsContent>
-
-              <TabsContent value="nudges" className="mt-4">
+              {/* Pop-ups: everything a visitor sees without asking, in one place */}
+              <TabsContent value="popups" className="mt-4">
                 <div className="space-y-6">
-                  {/* What visitors see: every pop-up, where and when it appears, with its own switch */}
-                  <Card className="border border-gray-200 bg-white shadow-sm">
-                    <CardContent className="py-4 px-6">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-gray-800">What visitors see</p>
-                          <p className="text-xs text-gray-500">Each pop-up has its own switch and stops as soon as you turn it off.</p>
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={!inactivityNudgeEnabled && !proactiveNudgeEnabled && !messageNudgeEnabled && !centerBannerEnabled && !reengagementBannerEnabled}
-                          onClick={() => {
-                            setInactivityNudgeEnabled(false);
-                            setProactiveNudgeEnabled(false);
-                            setMessageNudgeEnabled(false);
-                            setCenterBannerEnabled(false);
-                            setReengagementBannerEnabled(false);
-                          }}
-                        >
-                          Turn all off
-                        </Button>
-                      </div>
-                      <div className="mt-4 grid gap-4 md:grid-cols-2">
-                        {[
-                          {
-                            group: "Pop-ups on your website",
-                            items: [
-                              { label: "Proactive bubble", icon: MessageCircle, on: proactiveNudgeEnabled, set: setProactiveNudgeEnabled,
-                                when: messageNudgeEnabled
-                                  ? "Paused while Message nudges is on"
-                                  : `Next to the chat button, ${proactiveNudgeDelay}s after a visitor starts browsing · repeats until they open the chat` },
-                              { label: "Message nudges", icon: MessageSquareText, on: messageNudgeEnabled, set: setMessageNudgeEnabled,
-                                when: "Above the chat button, and they continue in the chat · repeats until they open the chat" },
-                              { label: "Center banner", icon: Sparkles, on: centerBannerEnabled, set: setCenterBannerEnabled,
-                                when: `Middle of the page, ${centerBannerDelay}s after the page opens` },
-                              { label: "Re-engagement banner", icon: RefreshCw, on: reengagementBannerEnabled, set: setReengagementBannerEnabled,
-                                when: `${reengagementBannerDelay}s after the center banner is closed` },
-                            ],
-                          },
-                          {
-                            group: "Inside the chat",
-                            items: [
-                              { label: "Inactivity nudge", icon: Bell, on: inactivityNudgeEnabled, set: setInactivityNudgeEnabled,
-                                when: `A quiet "Still there?" ${inactivityNudgeDelay}s after a question goes unanswered · once per chat` },
-                            ],
-                          },
-                        ].map((block) => (
-                          <div key={block.group}>
-                            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">{block.group}</p>
-                            <div className="space-y-2">
-                              {block.items.map(({ label, icon: Icon, on, set, when }) => (
-                                <div key={label} className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2.5">
-                                  <Icon className={`h-4 w-4 shrink-0 ${on ? "text-purple-600" : "text-gray-400"}`} />
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium text-gray-800">{label}</p>
-                                    <p className="text-xs text-gray-500">{on ? when : "Off"}</p>
-                                  </div>
-                                  <Switch checked={on} onCheckedChange={set} aria-label={label} />
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <PopupsTimeline
+                    rows={popupRows}
+                    notes={popupNotes}
+                    actions={
+                      <Button variant="outline" size="sm" disabled={!anyPopupOn} onClick={turnAllPopupsOff} data-testid="button-popups-all-off">
+                        Turn all off
+                      </Button>
+                    }
+                  />
 
-                  <div className="pt-2">
-                    <h3 className="text-sm font-semibold text-gray-800">Pop-ups on your website</h3>
-                    <p className="text-xs text-gray-500">Shown on your site before a visitor starts chatting</p>
-                  </div>
-                  {/* Proactive Engagement Section */}
-                  <Collapsible open={proactiveSectionOpen} onOpenChange={setProactiveSectionOpen}>
-                    <Card className="border border-gray-200 bg-white shadow-sm">
-                      {/* The switch sits beside the open/close button, not inside it (a button can't hold a button). */}
-                      <div className="flex items-center justify-between gap-3 px-6 py-4 hover:bg-gray-50/50 transition-colors">
-                        <CollapsibleTrigger className="flex flex-1 items-center gap-3 text-left">
-                            {proactiveSectionOpen ? (
-                              <ChevronDown className="w-5 h-5 text-gray-400" />
-                            ) : (
-                              <ChevronRight className="w-5 h-5 text-gray-400" />
-                            )}
-                            <MessageCircle className="w-5 h-5 text-purple-600" />
-                            <div className="text-left">
-                              <h3 className="text-base font-semibold text-gray-900">Proactive Engagement</h3>
-                              <p className="text-sm font-normal text-gray-500">Pop up a message to visitors who haven't started chatting</p>
+                  {/* Chat opens by itself (was Welcome & behaviour › Auto-open) */}
+                  <Collapsible open={autoOpenSectionOpen} onOpenChange={setAutoOpenSectionOpen}>
+                    <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="auto-open" data-find="popups-auto-open">
+                      <CollapsibleTrigger className="flex w-full items-center gap-3 px-6 py-4 text-left hover:bg-gray-50/50 transition-colors">
+                        {autoOpenSectionOpen ? <ChevronDown className="w-5 h-5 text-gray-400" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
+                        <MessageSquareText className="w-5 h-5 text-purple-600" />
+                        <div className="text-left">
+                          <h3 className="text-base font-semibold text-gray-900">Chat opens by itself</h3>
+                          <p className="text-sm font-normal text-gray-500">{autoOpenStatus}</p>
+                        </div>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent>
+                        <div className="px-6 pb-6 pt-4 border-t border-gray-100">
+                            <div className="space-y-3">
+                              <div className="space-y-1">
+                                <Label htmlFor="auto-open-chat" className="text-base font-semibold">
+                                  Auto-Open Chat
+                                </Label>
+                                <p className="text-sm text-gray-600">
+                                  Automatically open the chat window when the page loads
+                                </p>
+                              </div>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                                {[
+                                  { id: "off", label: "Off", desc: "Never auto-open" },
+                                  { id: "desktop", label: "Desktop Only", desc: "Auto-open on desktop" },
+                                  { id: "mobile", label: "Mobile Only", desc: "Auto-open on mobile" },
+                                  { id: "both", label: "Both", desc: "Auto-open everywhere" },
+                                ].map((option) => (
+                                  <button
+                                    key={option.id}
+                                    onClick={() => setAutoOpenChat(option.id)}
+                                    className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
+                                      (autoOpenChat === option.id || 
+                                       (autoOpenChat === "true" && option.id === "both") ||
+                                       (autoOpenChat === "false" && option.id === "off"))
+                                        ? "border-purple-600 bg-purple-50 shadow-lg" 
+                                        : "border-gray-200 hover:border-purple-300 bg-white"
+                                    }`}
+                                  >
+                                    <div className="flex flex-col items-center gap-1">
+                                      <span className="text-xs font-semibold text-gray-700">{option.label}</span>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                      
+                              {/* Auto-Open Frequency - only show when auto-open is enabled */}
+                              {autoOpenChat !== "off" && autoOpenChat !== "false" && (
+                                <div className="mt-4 pt-4 border-t border-gray-100">
+                                  <div className="space-y-1 mb-3">
+                                    <Label className="text-sm font-semibold">
+                                      Auto-Open Frequency
+                                    </Label>
+                                    <p className="text-xs text-gray-500">
+                                      How often should the chat auto-open for visitors?
+                                    </p>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      onClick={() => setAutoOpenFrequency("once")}
+                                      className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
+                                        autoOpenFrequency === "once"
+                                          ? "border-purple-600 bg-purple-50 shadow-lg" 
+                                          : "border-gray-200 hover:border-purple-300 bg-white"
+                                      }`}
+                                    >
+                                      <div className="flex flex-col items-center gap-1">
+                                        <span className="text-xs font-semibold text-gray-700">Once Per Visitor</span>
+                                        <span className="text-[10px] text-gray-500">First visit only</span>
+                                      </div>
+                                    </button>
+                                    <button
+                                      onClick={() => setAutoOpenFrequency("always")}
+                                      className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
+                                        autoOpenFrequency === "always"
+                                          ? "border-purple-600 bg-purple-50 shadow-lg" 
+                                          : "border-gray-200 hover:border-purple-300 bg-white"
+                                      }`}
+                                    >
+                                      <div className="flex flex-col items-center gap-1">
+                                        <span className="text-xs font-semibold text-gray-700">Every Page Load</span>
+                                        <span className="text-[10px] text-gray-500">Always auto-open</span>
+                                      </div>
+                                    </button>
+                                  </div>
+                                  <p className="text-xs text-gray-400 mt-2 italic">
+                                    Note: If a visitor closes the chat, it stays closed for that session
+                                  </p>
+                                </div>
+                              )}
+                      
+                              {/* Opening Sound Toggle */}
+                              <div className="mt-4 pt-4 border-t border-gray-100" data-find="popups-opening-sound">
+                                <div className="flex items-center justify-between p-4 rounded-xl bg-gradient-to-r from-purple-50/30 to-pink-50/30 border border-purple-100">
+                                  <div className="space-y-1">
+                                    <Label htmlFor="opening-sound" className="text-sm font-semibold cursor-pointer flex items-center gap-2">
+                                      <Volume2 className="w-4 h-4 text-purple-600" />
+                                      AI Activation Sound
+                                    </Label>
+                                    <p className="text-xs text-gray-500">
+                                      Play a sound when chat opens
+                                    </p>
+                                  </div>
+                                  <Switch
+                                    id="opening-sound"
+                                    checked={openingSoundEnabled}
+                                    onCheckedChange={setOpeningSoundEnabled}
+                                  />
+                                </div>
+                        
+                                {/* Sound Style Selector - only show when sound is enabled */}
+                                {openingSoundEnabled && (
+                                  <div className="mt-3 p-4 rounded-xl bg-gray-50/50">
+                                    <Label className="text-xs font-semibold text-gray-700 mb-2 block">
+                                      Sound Style
+                                    </Label>
+                                    <div className="grid grid-cols-3 gap-2">
+                                      {[
+                                        { id: "chime", label: "Chime", desc: "Rising shimmer" },
+                                        { id: "bell", label: "Bell", desc: "Elegant tone" },
+                                        { id: "pop", label: "Pop", desc: "Quick & modern" },
+                                      ].map((sound) => (
+                                        <button
+                                          key={sound.id}
+                                          onClick={() => setOpeningSoundStyle(sound.id)}
+                                          className={`p-3 border-2 rounded-xl transition-all hover:scale-105 ${
+                                            openingSoundStyle === sound.id
+                                              ? "border-purple-600 bg-purple-50 shadow-lg" 
+                                              : "border-gray-200 hover:border-purple-300 bg-white"
+                                          }`}
+                                        >
+                                          <div className="flex flex-col items-center gap-1">
+                                            <span className="text-xs font-semibold text-gray-700">{sound.label}</span>
+                                            <span className="text-[10px] text-gray-500">{sound.desc}</span>
+                                          </div>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                        </CollapsibleTrigger>
-                          <div>
-                            <Switch
-                              checked={proactiveNudgeEnabled}
-                              onCheckedChange={setProactiveNudgeEnabled}
-                            />
-                          </div>
-                      </div>
+
+                        </div>
+                      </CollapsibleContent>
+                    </Card>
+                  </Collapsible>
+
+                  {/* Bubble by the chat button: one choice (Off / Simple bubble / Chat messages) */}
+                  <Collapsible open={proactiveSectionOpen} onOpenChange={setProactiveSectionOpen}>
+                    <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="bubble" data-find="popups-bubble" data-find-also="popups-chat-messages popups-simple-bubble">
+                      <CollapsibleTrigger className="flex w-full items-center gap-3 px-6 py-4 text-left hover:bg-gray-50/50 transition-colors">
+                        {proactiveSectionOpen ? <ChevronDown className="w-5 h-5 text-gray-400" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
+                        <MessageCircle className="w-5 h-5 text-purple-600" />
+                        <div className="text-left">
+                          <h3 className="text-base font-semibold text-gray-900">Bubble by the chat button</h3>
+                          <p className={`text-sm font-normal ${bubbleRow.warning ? "text-amber-700" : "text-gray-500"}`}>{bubbleRow.status}</p>
+                        </div>
+                      </CollapsibleTrigger>
                       <CollapsibleContent>
                         <div className="px-6 pb-6 border-t border-gray-100">
-                          {proactiveNudgeEnabled ? (
-                            <div className="pt-4 flex flex-col md:flex-row gap-4">
+                          <div className="pt-4 space-y-3">
+                            <ChoiceCards
+                              label="Bubble by the chat button"
+                              value={bubbleStyle}
+                              onChange={chooseBubbleStyle}
+                              testId="bubble-style"
+                              options={[
+                                { value: "off", label: "Off", help: "No bubble above the chat button." },
+                                { value: "simple", label: "Simple bubble", help: "Short tips, one after another. Clicking opens a new chat." },
+                                { value: "chat", label: "Chat messages", help: "Up to 3 messages that become the start of the chat, so a visitor can simply reply." },
+                              ]}
+                            />
+                            {bubbleStyle !== "off" && (
+                              <p className="text-xs text-gray-500">
+                                Keeps popping up on every page, every 15 seconds once all have been shown, with a click sound and a red count on the chat button, until the visitor opens the chat. ✕ pauses it for 45 seconds.
+                              </p>
+                            )}
+                            {unusedBubbleNote}
+                          </div>
+                          {bubbleStyle === "chat" && (
+                            <div className="pt-4">
+                              <MessageNudgesCard
+                                enabled
+                                items={messageNudgeItems}
+                                onItemsChange={setMessageNudgeItems}
+                              />
+                            </div>
+                          )}
+                          {bubbleStyle === "simple" ? (
+                            <div className="pt-4 flex flex-col md:flex-row gap-4" data-find="popups-simple-bubble">
                               {/* Left Column - Settings */}
                               <div className="md:w-3/5 space-y-4">
                                 {/* Initial Delay Setting */}
                                 <div className="flex items-center justify-between py-3 px-4 bg-gray-50 rounded-lg border border-gray-200">
                                   <div className="flex items-center gap-2">
                                     <Clock className="w-4 h-4 text-purple-600" />
-                                    <span className="text-sm font-medium text-gray-700">Initial delay</span>
+                                    <span className="text-sm font-medium text-gray-700">First one after</span>
                                   </div>
                                   <div className="flex items-center gap-3">
                                     <Slider
@@ -3113,7 +3065,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
                                 {/* Timeline Message Sequence */}
                                 <div className="space-y-2">
-                                  <Label className="text-sm font-semibold text-gray-700">Message Sequence</Label>
+                                  <Label className="text-sm font-semibold text-gray-700">Messages</Label>
                                   <div className="space-y-0">
                                     {/* First Message (always present) */}
                                     <div 
@@ -3272,17 +3224,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                   </div>
                                 </div>
 
-                                {/* How often: fixed - the bubble keeps coming back until the chat is opened */}
-                                <div className="py-3 px-4 bg-gray-50 rounded-lg border border-gray-200">
-                                  <span className="text-sm font-medium text-gray-700">Keeps popping up</span>
-                                  <p className="text-xs text-gray-500 mt-0.5">
-                                    On every page, with a click sound and a red count on the chat button, until the visitor opens the chat. ✕ hides it for 45 seconds.
-                                  </p>
-                                </div>
-
                                 {/* Popup Colors */}
                                 <div className="space-y-3 py-3 px-4 bg-gray-50 rounded-lg border border-gray-200">
-                                  <Label className="text-sm font-medium text-gray-700">Popup Colors</Label>
+                                  <Label className="text-sm font-medium text-gray-700">Colours</Label>
                                   <div className="grid grid-cols-3 gap-3">
                                     <div className="space-y-1.5">
                                       <Label className="text-xs text-gray-500">Background Start</Label>
@@ -3395,11 +3339,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                 </div>
                               </div>
                             </div>
-                          ) : (
-                            <div className="pt-4 text-center py-8">
-                              <p className="text-sm text-gray-500">Enable this nudge to configure message sequence</p>
-                            </div>
-                          )}
+                          ) : null}
                         </div>
                       </CollapsibleContent>
                     </Card>
@@ -3407,7 +3347,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
                   {/* Center Banner Section */}
                   <Collapsible open={centerBannerSectionOpen} onOpenChange={setCenterBannerSectionOpen}>
-                    <Card className="border border-gray-200 bg-white shadow-sm">
+                    <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="center" data-find="popups-center">
                       {/* The switch sits beside the open/close button, not inside it (a button can't hold a button). */}
                       <div className="flex items-center justify-between gap-3 px-6 py-4 hover:bg-gray-50/50 transition-colors">
                         <CollapsibleTrigger className="flex flex-1 items-center gap-3 text-left">
@@ -3418,8 +3358,8 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                             )}
                             <Sparkles className="w-5 h-5 text-purple-600" />
                             <div className="text-left">
-                              <h3 className="text-base font-semibold text-gray-900">Center Banner</h3>
-                              <p className="text-sm font-normal text-gray-500">Eye-catching popup in the center of the screen</p>
+                              <h3 className="text-base font-semibold text-gray-900">Banner in the middle</h3>
+                              <p className="text-sm font-normal text-gray-500">A box in the middle of the page</p>
                             </div>
                         </CollapsibleTrigger>
                           <div>
@@ -3675,7 +3615,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
                   {/* Re-engagement Banner Section (Separate) */}
                   <Collapsible open={reengagementSectionOpen} onOpenChange={setReengagementSectionOpen}>
-                    <Card className="border border-gray-200 bg-white shadow-sm">
+                    <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="second" data-find="popups-second">
                       {/* The switch sits beside the open/close button, not inside it (a button can't hold a button). */}
                       <div className="flex items-center justify-between gap-3 px-6 py-4 hover:bg-gray-50/50 transition-colors">
                         <CollapsibleTrigger className="flex flex-1 items-center gap-3 text-left">
@@ -3686,8 +3626,8 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                             )}
                             <RefreshCw className="w-5 h-5 text-purple-600" />
                             <div className="text-left">
-                              <h3 className="text-base font-semibold text-gray-900">Re-engagement Banner</h3>
-                              <p className="text-sm font-normal text-gray-500">Show a second banner after the first is dismissed</p>
+                              <h3 className="text-base font-semibold text-gray-900">Second banner</h3>
+                              <p className="text-sm font-normal text-gray-500">Shows after a visitor closes the banner in the middle</p>
                             </div>
                         </CollapsibleTrigger>
                           <div>
@@ -3832,7 +3772,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </div>
                   {/* Inactivity Nudge Section */}
                   <Collapsible open={inactivitySectionOpen} onOpenChange={setInactivitySectionOpen}>
-                    <Card className="border border-gray-200 bg-white shadow-sm">
+                    <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="inactivity" data-find="popups-inactivity">
                       {/* The switch sits beside the open/close button, not inside it (a button can't hold a button). */}
                       <div className="flex items-center justify-between gap-3 px-6 py-4 hover:bg-gray-50/50 transition-colors">
                         <CollapsibleTrigger className="flex flex-1 items-center gap-3 text-left">
@@ -3843,8 +3783,8 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                             )}
                             <Bell className="w-5 h-5 text-purple-600" />
                             <div className="text-left">
-                              <h3 className="text-base font-semibold text-gray-900">Inactivity Nudge</h3>
-                              <p className="text-sm font-normal text-gray-500">Re-engage visitors who stop responding</p>
+                              <h3 className="text-base font-semibold text-gray-900">"Still there?" message</h3>
+                              <p className="text-sm font-normal text-gray-500">Inside the chat, when a visitor stops replying</p>
                             </div>
                         </CollapsibleTrigger>
                           <div>
@@ -3914,7 +3854,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                                   </div>
                                 ) : (
                                 <div className="space-y-2">
-                                  <Label className="text-sm font-semibold text-gray-700">Message Sequence</Label>
+                                  <Label className="text-sm font-semibold text-gray-700">Messages</Label>
                                   <div className="space-y-0">
                                     {/* First Message (always present) */}
                                     <div 
@@ -4149,7 +4089,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                     {/* Left Column */}
                     <div className="space-y-4">
                   {/* Chat Modes - NEW SECTION AT TOP */}
-                  <Card className="shadow-lg border border-gray-200 bg-white border-2 border-purple-200">
+                  <Card data-find="voice-modes" className="shadow-lg border border-gray-200 bg-white border-2 border-purple-200">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       🎯 Chat Modes
@@ -4196,7 +4136,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Voice input: how students take turns */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="voice-input" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       ✋ Voice input
@@ -4246,7 +4186,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
                   {/* Right Column */}
                   <div className="space-y-4">
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="voice-selection" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       🎤 Voice Selection
@@ -4329,7 +4269,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="voice-style" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg flex items-center gap-2">
                       ✨ Voice Mode Style
@@ -4442,7 +4382,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
               {/* Avatar Tab */}
               <TabsContent value="avatar" className="space-y-4 mt-4">
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="avatar-picture" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Chat Avatar</CardTitle>
                     <CardDescription>Choose an avatar for your AI assistant</CardDescription>
@@ -4623,7 +4563,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
               {/* Shopping Tab */}
               <TabsContent value="shopping" className="mt-4 space-y-4">
                 {/* Product Carousel Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="shopping-carousel" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4745,7 +4685,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Quick Browse Buttons Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="shopping-quick-browse" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4827,7 +4767,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Product Comparison Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="shopping-compare" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4853,7 +4793,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* WhatsApp Ordering Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="shopping-whatsapp" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4916,7 +4856,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Add to Cart Card */}
-                <Card className="shadow-md border border-gray-200 bg-white">
+                <Card data-find="shopping-cart" className="shadow-md border border-gray-200 bg-white">
                   <CardHeader className="pb-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4942,7 +4882,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                 </Card>
 
                 {/* Virtual Try-On */}
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="shopping-try-on" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -4976,13 +4916,188 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                     </CardContent>
                   )}
                 </Card>
+                {/* Visual Search Settings Card - Only show if visual search is enabled */}
+                {settings?.visualSearchEnabled && (
+                  <Card data-find="shopping-visual-search" className="shadow-lg border border-gray-200 bg-white">
+                    <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        📷 Visual Product Search
+                      </CardTitle>
+                      <CardDescription>Configure how image-based product search works</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4 pt-6">
+                      <div className="space-y-3">
+                        <Label className="text-sm font-semibold text-gray-700 flex items-center justify-between">
+                          <span>Minimum Match Threshold</span>
+                          <span className="text-purple-600 font-bold text-lg">{visualSimilarityThreshold}%</span>
+                        </Label>
+                        <p className="text-xs text-gray-500">
+                          Only show products with similarity score above this threshold
+                        </p>
+                        <div className="px-2">
+                          <Slider
+                            value={[parseInt(visualSimilarityThreshold)]}
+                            onValueChange={(value) => {
+                              const newValue = String(value[0]);
+                              setVisualSimilarityThreshold(newValue);
+                            }}
+                            onValueCommit={(value) => {
+                              updateMutation.mutate({
+                                visualSimilarityThreshold: String(value[0])
+                              });
+                            }}
+                            min={0}
+                            max={100}
+                            step={5}
+                            className="w-full"
+                          />
+                        </div>
+                        <div className="flex justify-between text-xs text-gray-400 px-2">
+                          <span>0% (Show all)</span>
+                          <span>50%</span>
+                          <span>100% (Exact)</span>
+                        </div>
+                        <div className="mt-4 p-3 rounded-lg bg-purple-50 border border-purple-100">
+                          <p className="text-xs text-purple-700">
+                            💡 <strong>Tip:</strong> Higher threshold = fewer but more accurate matches. 
+                            Lower threshold = more matches including similar products.
+                          </p>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+                
+                {/* Product Page AI Widget Mode Card */}
+                <Card data-find="shopping-product-page" className="shadow-lg border border-gray-200 bg-white">
+                  <Collapsible open={productPageSectionOpen} onOpenChange={setProductPageSectionOpen}>
+                    <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
+                      <div className="flex items-center justify-between">
+                        <div 
+                          className="flex-1 cursor-pointer" 
+                          onClick={() => setProductPageSectionOpen(!productPageSectionOpen)}
+                        >
+                          <CardTitle className="text-lg flex items-center gap-2">
+                            {productPageSectionOpen ? (
+                              <ChevronDown className="w-4 h-4 text-purple-600" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4 text-purple-600" />
+                            )}
+                            <Sparkles className="w-5 h-5 text-purple-600" />
+                            Product Page AI Mode
+                          </CardTitle>
+                          <CardDescription className="mt-1">
+                            Show AI-powered product assistant on ecommerce product pages
+                          </CardDescription>
+                        </div>
+                        <Switch
+                          checked={productPageModeEnabled}
+                          onCheckedChange={(checked) => {
+                            setProductPageModeEnabled(checked);
+                            updateMutation.mutate({
+                              productPageModeEnabled: checked ? 'true' : 'false'
+                            });
+                          }}
+                        />
+                      </div>
+                    </CardHeader>
+                    <CollapsibleContent>
+                      {productPageModeEnabled && (
+                        <CardContent className="space-y-4 pt-6">
+                          <p className="text-sm text-gray-600 mb-4">
+                            When enabled, the widget automatically detects product pages on Shopify, WooCommerce, and other platforms to show contextual AI features.
+                          </p>
+                          
+                          {/* AI Trivia Toggle */}
+                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
+                            <div className="space-y-1">
+                              <Label htmlFor="show-ai-trivia" className="text-base font-semibold cursor-pointer">
+                                AI Trivia
+                              </Label>
+                              <p className="text-sm text-gray-600">
+                                Show AI-generated fun facts about the product to spark interest
+                              </p>
+                            </div>
+                            <Switch
+                              id="show-ai-trivia"
+                              checked={showAiTrivia}
+                              onCheckedChange={(checked) => {
+                                setShowAiTrivia(checked);
+                                updateMutation.mutate({
+                                  showAiTrivia: checked ? 'true' : 'false'
+                                });
+                              }}
+                            />
+                          </div>
+                          
+                          {/* Suggested Questions Toggle */}
+                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
+                            <div className="space-y-1">
+                              <Label htmlFor="show-suggested-questions" className="text-base font-semibold cursor-pointer">
+                                Suggested Questions
+                              </Label>
+                              <p className="text-sm text-gray-600">
+                                Display floating question bubbles that customers can tap to ask
+                              </p>
+                            </div>
+                            <Switch
+                              id="show-suggested-questions"
+                              checked={showSuggestedQuestions}
+                              onCheckedChange={(checked) => {
+                                setShowSuggestedQuestions(checked);
+                                updateMutation.mutate({
+                                  showSuggestedQuestions: checked ? 'true' : 'false'
+                                });
+                              }}
+                            />
+                          </div>
+                          
+                          {/* Review Summary Toggle */}
+                          <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50/50">
+                            <div className="space-y-1">
+                              <Label htmlFor="show-review-summary" className="text-base font-semibold cursor-pointer">
+                                Review Summary
+                              </Label>
+                              <p className="text-sm text-gray-600">
+                                Show "Summarize reviews" button to generate AI summaries of customer feedback
+                              </p>
+                            </div>
+                            <Switch
+                              id="show-review-summary"
+                              checked={showReviewSummary}
+                              onCheckedChange={(checked) => {
+                                setShowReviewSummary(checked);
+                                updateMutation.mutate({
+                                  showReviewSummary: checked ? 'true' : 'false'
+                                });
+                              }}
+                            />
+                          </div>
+                          
+                          {/* Preview/Info Box */}
+                          <div className="mt-4 p-4 rounded-lg bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-100">
+                            <p className="text-sm text-purple-800 font-medium mb-2">
+                              How it works:
+                            </p>
+                            <ul className="text-xs text-purple-700 space-y-1 list-disc pl-4">
+                              <li>Widget auto-detects product pages via URL patterns and page data</li>
+                              <li>Supports Shopify, WooCommerce, Magento, BigCommerce, and custom stores</li>
+                              <li>Uses existing assistant name, colors, and theme from your settings</li>
+                              <li>Falls back to regular chatbot on non-product pages</li>
+                            </ul>
+                          </div>
+                        </CardContent>
+                      )}
+                    </CollapsibleContent>
+                  </Collapsible>
+                </Card>
               </TabsContent>
 
               {/* Embed Tab */}
               <TabsContent value="embed" className="mt-4">
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div>
-                <Card className="shadow-lg border border-gray-200 bg-white">
+                <Card data-find="install-code" className="shadow-lg border border-gray-200 bg-white">
                   <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                     <CardTitle className="text-lg">Website Integration</CardTitle>
                     <CardDescription>Add the widget to your website</CardDescription>

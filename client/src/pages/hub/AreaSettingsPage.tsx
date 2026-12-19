@@ -1,5 +1,7 @@
+import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { MeResponseDto } from "@shared/dto";
 import { useHubAccess } from "@/components/hub/HubFrame";
 import { SuperAdminBadge } from "@/components/hub/SuperAdminBadge";
@@ -8,11 +10,16 @@ import {
   type HubArea, type HubAreaId, type HubSettingsItem,
 } from "@/navigation/hubAreas";
 import { SettingsErrorBoundary } from "@/pages/SettingsHub";
-import { hubSettingsScreen } from "./hubSettingsScreens";
+import { hubSettingsScreen, movedSettingKey } from "./hubSettingsScreens";
+import { buildEntries, searchEntries } from "@/components/hub/FindSetting";
+import { useFindHighlight } from "@/components/hub/useFindHighlight";
+import { searchWords } from "@/navigation/settingsIndex";
+import { websiteSettingsStatus } from "@/components/widget-settings/settingsStatus";
 
 /** Apple-style grouped list of an area's settings. */
-function SettingsList({ area, items, activeKey, onOpen }: {
+function SettingsList({ area, items, activeKey, onOpen, statuses = {} }: {
   area: HubArea; items: HubSettingsItem[]; activeKey: string | null; onOpen: (to: string) => void;
+  statuses?: Record<string, { text: string; warning?: boolean }>;
 }) {
   const groups = Array.from(new Set(items.map(i => i.group)));
   return (
@@ -42,6 +49,12 @@ function SettingsList({ area, items, activeKey, onOpen }: {
                         {item.superAdminOnly && <SuperAdminBadge />}
                       </span>
                       <span className="block text-[12.5px] text-gray-500">{item.description}</span>
+                      {statuses[item.key] && (
+                        <span className={`mt-0.5 flex items-center gap-1.5 text-[12px] font-medium ${statuses[item.key].warning ? "text-amber-700" : "text-purple-700"}`}>
+                          {statuses[item.key].warning && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                          {statuses[item.key].text}
+                        </span>
+                      )}
                     </span>
                     {item.leavesArea
                       ? <ArrowUpRight className="h-4 w-4 shrink-0 text-gray-300" />
@@ -57,6 +70,48 @@ function SettingsList({ area, items, activeKey, onOpen }: {
   );
 }
 
+/** "Search settings" on an area's settings home: screens and single settings of this area. */
+function AreaSettingsSearch({ area, access, onOpen }: { area: HubArea; access: ReturnType<typeof useHubAccess>; onOpen: (to: string) => void }) {
+  const [q, setQ] = useState("");
+  const entries = useMemo(() => buildEntries(access).filter(e => e.place.startsWith(`${area.label} ›`)), [access, area.label]);
+  const words = searchWords(q);
+  const hits = searchEntries(entries, words).slice(0, 12);
+  return (
+    <div className="mb-6">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        <input
+          type="search"
+          value={q}
+          onChange={e => setQ(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && hits[0]) onOpen(hits[0].href); }}
+          placeholder={`Search ${area.label} settings`}
+          aria-label={`Search ${area.label} settings`}
+          data-testid="input-area-settings-search"
+          className="w-full rounded-xl border border-black/[0.08] bg-white py-2.5 pl-9 pr-3 text-[14px] shadow-[0_1px_2px_rgba(0,0,0,0.04)] placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-300"
+        />
+      </div>
+      {words.length > 0 && (
+        <ul className="mt-2 overflow-hidden rounded-2xl border border-black/[0.07] bg-white" data-testid="area-settings-search-results">
+          {hits.length === 0 ? (
+            <li className="px-4 py-3 text-[13px] text-gray-500">Nothing called "{q}".</li>
+          ) : hits.map(h => (
+            <li key={h.href} className="border-t border-black/[0.06] first:border-t-0">
+              <button type="button" onClick={() => onOpen(h.href)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-purple-50">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-medium text-gray-900">{h.label}</span>
+                  <span className="block text-[12px] text-gray-500">{h.place}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * An area's Settings tab (/admin/<area>/settings[/<item>]). Without an item it lists the area's
  * settings; with one it shows that setting's screen. Items that have their own page open it.
@@ -68,6 +123,16 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
   const items = area && area.visible(access) ? visibleSettings(area, access) : [];
   const item = itemKey ? items.find(i => i.key === itemKey) : undefined;
   const screen = item && !item.href ? hubSettingsScreen(areaId, item.key) : undefined;
+  const moved = itemKey ? movedSettingKey(areaId, itemKey) : undefined;
+  useFindHighlight();
+  // Old addresses (e.g. Nudges & banners, Message nudges) open the screen that has them now.
+  useEffect(() => {
+    if (moved) setLocation(`${hubSettingsPath(areaId)}/${moved}${window.location.search}`, { replace: true });
+  }, [moved, areaId, setLocation]);
+  const { data: widgetSettings } = useQuery<Record<string, unknown>>({ queryKey: ["/api/widget-settings"], enabled: areaId === "website" && !!area?.visible(access) });
+  const statuses = areaId === "website" ? websiteSettingsStatus(widgetSettings) : {};
+
+  if (moved) return null;
 
   if (!area || items.length === 0 || (itemKey && !screen)) {
     return (
@@ -88,7 +153,8 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
   if (!item || !screen) {
     return (
       <div className="mx-auto w-full max-w-[760px] px-4 py-8 md:px-8">
-        <SettingsList area={area} items={items} activeKey={null} onOpen={setLocation} />
+        <AreaSettingsSearch area={area} access={access} onOpen={setLocation} />
+        <SettingsList area={area} items={items} activeKey={null} onOpen={setLocation} statuses={statuses} />
       </div>
     );
   }
@@ -132,7 +198,7 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
     <div className="mx-auto grid w-full max-w-[1400px] gap-8 px-4 py-8 md:px-8 xl:grid-cols-[300px_minmax(0,1fr)]">
       <div className="hidden xl:block">
         <div className="sticky top-4">
-          <SettingsList area={area} items={items} activeKey={item.key} onOpen={setLocation} />
+          <SettingsList area={area} items={items} activeKey={item.key} onOpen={setLocation} statuses={statuses} />
         </div>
       </div>
       <div className="min-w-0">

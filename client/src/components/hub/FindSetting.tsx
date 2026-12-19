@@ -1,17 +1,22 @@
 import { useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Search } from "lucide-react";
-import { HUB_AREAS, settingsItemHref, visibleItems, visibleSettings, visibleTabs, type HubAccess } from "@/navigation/hubAreas";
+import { HUB_AREAS, hubArea, settingsItemHref, visibleItems, visibleSettings, visibleTabs, type HubAccess } from "@/navigation/hubAreas";
+import { SETTINGS_INDEX, matchesWords, searchWords } from "@/navigation/settingsIndex";
 import { SETTINGS_PATHS } from "@/pages/settings/settingsPaths";
 
-interface Entry {
+export interface Entry {
   label: string;
   place: string;
   href: string;
   formerly?: string;
+  /** Words it is also found by, not shown. */
+  also?: string;
+  /** A single setting inside a screen (listed after screens). */
+  inside?: boolean;
 }
 
-function buildEntries(access: HubAccess): Entry[] {
+export function buildEntries(access: HubAccess): Entry[] {
   const out: Entry[] = [];
   for (const area of HUB_AREAS) {
     if (!area.visible(access)) continue;
@@ -31,6 +36,14 @@ function buildEntries(access: HubAccess): Entry[] {
       }
     }
   }
+  // Single settings inside screens, for the screens this viewer can open.
+  for (const e of SETTINGS_INDEX) {
+    const area = hubArea(e.area);
+    if (!area || !area.visible(access) || (e.visible && !e.visible(access))) continue;
+    const item = visibleSettings(area, access).find(i => i.key === e.item);
+    if (!item) continue;
+    out.push({ label: e.label, place: `${area.label} › ${item.label}`, href: `${settingsItemHref(area, item)}?find=${e.id}`, also: e.also, inside: true });
+  }
   out.push({ label: "Account & password", place: "Settings", href: SETTINGS_PATHS.account });
   if (access.isSuperAdminViewing) {
     out.push({ label: "Connected apps", place: "Settings", href: SETTINGS_PATHS.integrations, formerly: "CRM & integrations · LeadSquared · Salesforce · Custom CRM · Shopify · ERP" });
@@ -38,6 +51,15 @@ function buildEntries(access: HubAccess): Entry[] {
     out.push({ label: "Features on this account", place: "Settings", href: SETTINGS_PATHS.features, formerly: "Manage modules · Product features · Products · Jewelry Showcase · Vista · switch agents and add-ons on or off" });
   }
   return out;
+}
+
+/** Matching entries: names first, then those found by other words; screens before single settings. */
+export function searchEntries(entries: Entry[], words: string[]): Entry[] {
+  if (!words.length) return [];
+  const byName = entries.filter(e => matchesWords(words, e.label, e.place));
+  const byOther = entries.filter(e => !byName.includes(e) && matchesWords(words, e.label, e.place, e.formerly, e.also));
+  const order = (list: Entry[]) => [...list.filter(e => !e.inside), ...list.filter(e => e.inside)];
+  return [...order(byName), ...order(byOther)];
 }
 
 /** Sidebar search over every setting and screen; also finds things by their old names. */
@@ -48,11 +70,8 @@ export function FindSetting({ access }: { access: HubAccess }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const entries = useMemo(() => buildEntries(access), [access]);
 
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = words.length === 0 ? [] : entries.filter(e => {
-    const hay = `${e.label} ${e.place} ${e.formerly ?? ""}`.toLowerCase();
-    return words.every(w => hay.includes(w));
-  }).slice(0, 8);
+  const words = searchWords(q);
+  const hits = searchEntries(entries, words).slice(0, 8);
 
   const go = (href: string) => {
     setQ("");

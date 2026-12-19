@@ -575,6 +575,13 @@
       "when": 1797352800000,
       "tag": "0081_widget_embed_hosts",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797439200000,
+      "tag": "0082_group_bubble_style",
+      "breakpoints": true
     }
   ]
 }

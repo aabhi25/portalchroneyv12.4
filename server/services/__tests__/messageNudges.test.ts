@@ -1,5 +1,22 @@
 import assert from "node:assert/strict";
 import { normalizeMessageNudgeItems, shownMessageNudges } from "@shared/messageNudges";
+import { bubbleStyleOf, bubbleSwitchesFor, groupBubbleStyleOf, groupBubblePublishFields } from "@shared/popupBubble";
+
+// The bubble choice is read from the two switches: Chat messages win, the Simple bubble is on by default.
+assert.equal(bubbleStyleOf({ messageNudgeEnabled: "true", proactiveNudgeEnabled: "true" }), "chat");
+assert.equal(bubbleStyleOf({ messageNudgeEnabled: "false" }), "simple");
+assert.equal(bubbleStyleOf({ messageNudgeEnabled: false, proactiveNudgeEnabled: false }), "off");
+assert.deepEqual(bubbleSwitchesFor("off"), { messageNudgeEnabled: false, proactiveNudgeEnabled: false });
+assert.deepEqual(bubbleSwitchesFor("simple"), { messageNudgeEnabled: false, proactiveNudgeEnabled: true });
+// Groups saved before the choice: Chat messages only if on and written.
+const written = [{ message: "Hi", delay: 5 }];
+assert.equal(groupBubbleStyleOf({ bubbleStyle: null, messageNudgeEnabled: "true", messageNudgeItems: written }), "chat");
+assert.equal(groupBubbleStyleOf({ bubbleStyle: null, messageNudgeEnabled: "true", messageNudgeItems: [] }), "own");
+assert.equal(groupBubbleStyleOf({ bubbleStyle: "off", messageNudgeEnabled: "true", messageNudgeItems: written }), "off");
+assert.deepEqual(groupBubblePublishFields("own", written), {});
+assert.deepEqual(groupBubblePublishFields("chat", []), {});
+assert.deepEqual(groupBubblePublishFields("off", written), { messageNudgeEnabled: "false", proactiveNudgeEnabled: "false" });
+assert.equal(groupBubblePublishFields("chat", written).messageNudgeEnabled, "true");
 
 // Always three slots, so a message keeps its number.
 assert.equal(normalizeMessageNudgeItems(null).length, 3);
@@ -87,15 +104,20 @@ if (process.env.MESSAGE_NUDGE_TEST_DB) {
       let account = await storage.getWidgetSettings(businessAccountId);
       assert.equal(account?.messageNudgeEnabled, "true");
       assert.equal(shownMessageNudges(account?.messageNudgeItems, [0])[0].text, "First **one**");
-      // A group with messages replaces them; switching it off turns them off everywhere.
-      await storage.upsertGroupExtraSettings(groupId, { messageNudgeEnabled: "true", messageNudgeItems: [{ message: "From the group", delay: 15 }] });
+      // A group with messages replaces them; "Each account's own" leaves them; "Off" turns both bubbles off everywhere.
+      await storage.upsertGroupExtraSettings(groupId, { bubbleStyle: "chat", messageNudgeEnabled: "true", messageNudgeItems: [{ message: "From the group", delay: 15 }] });
       await storage.publishGroupExtraSettingsToMembers(groupId);
       account = await storage.getWidgetSettings(businessAccountId);
       assert.deepEqual(normalizeMessageNudgeItems(account?.messageNudgeItems)[0], { message: "From the group", delay: 15 });
-      await storage.upsertGroupExtraSettings(groupId, { messageNudgeEnabled: "false" });
+      await storage.upsertGroupExtraSettings(groupId, { bubbleStyle: "own", messageNudgeEnabled: "false" });
+      await storage.publishGroupExtraSettingsToMembers(groupId);
+      account = await storage.getWidgetSettings(businessAccountId);
+      assert.equal(account?.messageNudgeEnabled, "true");
+      await storage.upsertGroupExtraSettings(groupId, { bubbleStyle: "off" });
       await storage.publishGroupExtraSettingsToMembers(groupId);
       account = await storage.getWidgetSettings(businessAccountId);
       assert.equal(account?.messageNudgeEnabled, "false");
+      assert.equal(account?.proactiveNudgeEnabled, "false");
     } finally {
       await pool.query("DELETE FROM account_groups WHERE id = $1", [groupId]);
     }
@@ -113,6 +135,7 @@ if (process.env.MESSAGE_NUDGE_TEST_DB) {
       smartNudgeEnabled: before?.smartNudgeEnabled,
       messageNudgeEnabled: before?.messageNudgeEnabled ?? "false",
       messageNudgeItems: before?.messageNudgeItems ?? null,
+      proactiveNudgeEnabled: before?.proactiveNudgeEnabled ?? "true",
     });
     await pool.query("DELETE FROM messages WHERE conversation_id = ANY($1)", [[conversation.id, otherChat.id]]);
     await pool.query("DELETE FROM conversations WHERE id = ANY($1)", [[conversation.id, otherChat.id]]);

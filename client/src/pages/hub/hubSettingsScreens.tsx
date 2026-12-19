@@ -31,9 +31,9 @@ const SCREENS: Partial<Record<`${HubAreaId}/${string}`, (user: MeResponseDto | n
   "website/voice": widget("voice"),
   "website/video-call": () => <VideoCallSettingsPage />,
   "website/behaviour": widget("behavior"),
+  "website/starters": widget("starters"),
   "website/shopping": widget("shopping"),
-  "website/nudges": widget("nudges"),
-  "website/message-nudges": widget("message-nudges"),
+  "website/popups": widget("popups"),
   "website/install": widget("embed"),
   "website/lead-capture": () => <TrainChroney only="lead-training" />,
   "website/verification": () => <OtpSettings embedded />,
@@ -53,6 +53,16 @@ const SCREENS: Partial<Record<`${HubAreaId}/${string}`, (user: MeResponseDto | n
   "vista/look": () => <Settings section="vista-look" embedded />,
   "vista/visual-search": () => <VisualSearchSettings embedded />,
 };
+
+/** Settings that were renamed or merged: their old addresses open the new one. */
+const MOVED: Partial<Record<`${HubAreaId}/${string}`, string>> = {
+  "website/nudges": "popups",
+  "website/message-nudges": "popups",
+};
+
+export function movedSettingKey(area: HubAreaId, key: string): string | undefined {
+  return MOVED[`${area}/${key}`];
+}
 
 export function hubSettingsScreen(area: HubAreaId, key: string): ((user: MeResponseDto | null) => JSX.Element) | undefined {
   return SCREENS[`${area}/${key}`];

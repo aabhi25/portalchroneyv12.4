@@ -25,17 +25,17 @@ export const COPY_ITEMS: CopyItem[] = [
   { key: "footer", group: "Appearance", label: "Footer text", description: "The line under the chat box", kind: "fields", fields: ["footerLabelEnabled", "footerLabelText"] },
   { key: "assistant-picture", group: "Appearance", label: "Assistant picture", description: "The picture shown next to messages", kind: "avatar", fields: ["avatarType", "avatarUrl"] },
 
-  { key: "welcome", group: "Welcome & behaviour", label: "Welcome message", description: "The first message in a chat", kind: "fields", fields: ["welcomeMessageType", "welcomeMessage"] },
-  { key: "tone", group: "Welcome & behaviour", label: "Tone and reply length", description: "Personality and how long replies are", kind: "fields", fields: ["personality", "responseLength"] },
-  { key: "auto-open", group: "Welcome & behaviour", label: "Auto-open and opening sound", description: "Whether the chat opens by itself, and its sound", kind: "fields", fields: ["autoOpenChat", "autoOpenFrequency", "openingSoundEnabled", "openingSoundStyle"] },
-  { key: "languages", group: "Welcome & behaviour", label: "Language choice", description: "The language picker in the chat", kind: "fields", fields: ["languageSelectorEnabled", "availableLanguages"] },
-  { key: "starters", group: "Welcome & behaviour", label: "Starter questions", description: "Suggested questions at the start of a chat", kind: "fields", fields: ["conversationStarters", "conversationStartersEnabled", "showStartersOnPill"] },
+  { key: "welcome", group: "Welcome & tone", label: "Welcome message", description: "The first message in a chat", kind: "fields", fields: ["welcomeMessageType", "welcomeMessage"] },
+  { key: "tone", group: "Welcome & tone", label: "Tone and reply length", description: "Personality and how long replies are", kind: "fields", fields: ["personality", "responseLength"] },
+  { key: "auto-open", group: "Pop-ups", label: "Chat opens by itself, and its sound", description: "Whether the chat opens by itself, and its sound", kind: "fields", fields: ["autoOpenChat", "autoOpenFrequency", "openingSoundEnabled", "openingSoundStyle"] },
+  { key: "languages", group: "Welcome & tone", label: "Language choice", description: "The language picker in the chat", kind: "fields", fields: ["languageSelectorEnabled", "availableLanguages"] },
+  { key: "starters", group: "Welcome & tone", label: "Starter questions", description: "Suggested questions at the start of a chat", kind: "fields", fields: ["conversationStarters", "conversationStartersEnabled", "showStartersOnPill"] },
 
-  { key: "message-nudges", group: "Nudges & banners", label: "Message nudges", description: "Timed messages that continue in the chat", kind: "fields", fields: ["messageNudgeEnabled", "messageNudgeItems"] },
-  { key: "proactive", group: "Nudges & banners", label: "Proactive bubble", description: "The bubble next to the chat button", kind: "fields", fields: ["proactiveNudgeEnabled", "proactiveNudgeDelay", "proactiveNudgeMessage", "proactiveNudgeMessages", "proactiveNudgeRepeat", "proactiveNudgeBgColor", "proactiveNudgeBgColorEnd", "proactiveNudgeTextColor"] },
-  { key: "inactivity", group: "Nudges & banners", label: "Inactivity nudge", description: "The \"Still there?\" message inside the chat", kind: "fields", fields: ["inactivityNudgeEnabled", "inactivityNudgeDelay", "inactivityNudgeMessage", "inactivityNudgeMessages", "smartNudgeEnabled"] },
-  { key: "center-banner", group: "Nudges & banners", label: "Center banner", description: "The pop-up in the middle of the page", kind: "fields", fields: ["centerBannerEnabled", "centerBannerDelay", "centerBannerTitle", "centerBannerDescription", "centerBannerButtonText", "centerBannerShowOnce", "centerBannerBackgroundStyle", "centerBannerStartColor", "centerBannerEndColor", "centerBannerTextColor", "centerBannerImageUrl"] },
-  { key: "reengagement-banner", group: "Nudges & banners", label: "Re-engagement banner", description: "Shown after the center banner is closed", kind: "fields", fields: ["reengagementBannerEnabled", "reengagementBannerDelay", "reengagementBannerTitle", "reengagementBannerDescription", "reengagementBannerButtonText"] },
+  { key: "message-nudges", group: "Pop-ups", label: "Bubble: Chat messages", description: "Messages above the chat button that become the start of the chat", kind: "fields", fields: ["messageNudgeEnabled", "messageNudgeItems"] },
+  { key: "proactive", group: "Pop-ups", label: "Bubble: Simple bubble", description: "Short tips above the chat button", kind: "fields", fields: ["proactiveNudgeEnabled", "proactiveNudgeDelay", "proactiveNudgeMessage", "proactiveNudgeMessages", "proactiveNudgeRepeat", "proactiveNudgeBgColor", "proactiveNudgeBgColorEnd", "proactiveNudgeTextColor"] },
+  { key: "inactivity", group: "Pop-ups", label: "\"Still there?\" message", description: "The \"Still there?\" message inside the chat", kind: "fields", fields: ["inactivityNudgeEnabled", "inactivityNudgeDelay", "inactivityNudgeMessage", "inactivityNudgeMessages", "smartNudgeEnabled"] },
+  { key: "center-banner", group: "Pop-ups", label: "Banner in the middle", description: "The box in the middle of the page", kind: "fields", fields: ["centerBannerEnabled", "centerBannerDelay", "centerBannerTitle", "centerBannerDescription", "centerBannerButtonText", "centerBannerShowOnce", "centerBannerBackgroundStyle", "centerBannerStartColor", "centerBannerEndColor", "centerBannerTextColor", "centerBannerImageUrl"] },
+  { key: "reengagement-banner", group: "Pop-ups", label: "Second banner", description: "Shown after the banner in the middle is closed", kind: "fields", fields: ["reengagementBannerEnabled", "reengagementBannerDelay", "reengagementBannerTitle", "reengagementBannerDescription", "reengagementBannerButtonText"] },
 
   { key: "lead-training", group: "Training", label: "Lead training", description: "Which details to ask for, and when. Phone verification, CAPTCHA and the conversion page stay on each account", kind: "lead" },
   { key: "instructions", group: "Training", label: "Instructions", description: "How the assistant should respond", kind: "instructions" },
@@ -48,7 +48,7 @@ export const COPY_ITEMS: CopyItem[] = [
   { key: "leadsquared-mappings", group: "CRM", label: "LeadSquared field mappings", description: "Which details go into which LeadSquared field, including fixed values and WhatsApp's own mappings. Replaces each account's own mappings", kind: "lsq-mappings" },
 ];
 
-export const COPY_ITEM_GROUPS = ["Appearance", "Welcome & behaviour", "Nudges & banners", "Training", "Offers", "CRM"];
+export const COPY_ITEM_GROUPS = ["Appearance", "Welcome & tone", "Pop-ups", "Training", "Offers", "CRM"];
 
 /** LeadSquared connection fields whose values are never shown, only whether they are set. */
 export const SECRET_FIELDS = ["leadsquaredUdsKey", "leadsquaredAccessKey", "leadsquaredSecretKey", "leadsquaredWaUdsKey", "leadsquaredWaAccessKey", "leadsquaredWaSecretKey"];
@@ -181,12 +181,13 @@ const FIELD_LABELS: Record<string, string> = {
   conversationStarters: "Questions",
   conversationStartersEnabled: "Starter questions shown",
   showStartersOnPill: "Also shown on the chat button",
-  messageNudgeEnabled: "Message nudges",
+  messageNudgeEnabled: "Chat messages shown",
   messageNudgeItems: "Messages",
   proactiveNudgeMessage: "First message",
   proactiveNudgeDelay: "First message after",
   proactiveNudgeMessages: "Follow-up messages",
   proactiveNudgeRepeat: "On every page load",
+  proactiveNudgeEnabled: "Simple bubble shown",
   inactivityNudgeMessage: "Message",
   inactivityNudgeDelay: "After",
   inactivityNudgeMessages: "Follow-up messages",

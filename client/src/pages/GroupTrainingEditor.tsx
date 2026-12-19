@@ -3,6 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { useInHubFrame } from "@/components/hub/hubContext";
+import { ChoiceCards } from "@/components/widget-settings/ChoiceCards";
+import { groupBubbleStyleOf, type GroupBubbleStyle } from "@shared/popupBubble";
 import { MessageNudgesCard } from "@/components/MessageNudgesCard";
 import { normalizeMessageNudgeItems, type MessageNudgeItem } from "@shared/messageNudges";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -446,7 +448,7 @@ export default function GroupTrainingEditor() {
   const [extraInactivityNudgeDelay, setExtraInactivityNudgeDelay] = useState("90");
   const [extraInactivityNudgeMessage, setExtraInactivityNudgeMessage] = useState("Still there? Let me know if you need any help!");
   const [extraSmartNudgeEnabled, setExtraSmartNudgeEnabled] = useState(false);
-  const [extraMessageNudgeEnabled, setExtraMessageNudgeEnabled] = useState(false);
+  const [extraBubbleStyle, setExtraBubbleStyle] = useState<GroupBubbleStyle>("own");
   const [extraMessageNudgeItems, setExtraMessageNudgeItems] = useState<MessageNudgeItem[]>(() => normalizeMessageNudgeItems(null));
   const [savingExtra, setSavingExtra] = useState(false);
   const [publishingExtra, setPublishingExtra] = useState(false);
@@ -1005,7 +1007,7 @@ export default function GroupTrainingEditor() {
       setExtraInactivityNudgeDelay(data.inactivityNudgeDelay || "90");
       setExtraInactivityNudgeMessage(data.inactivityNudgeMessage || "Still there? Let me know if you need any help!");
       setExtraSmartNudgeEnabled(data.smartNudgeEnabled === "true");
-      setExtraMessageNudgeEnabled(data.messageNudgeEnabled === "true");
+      setExtraBubbleStyle(groupBubbleStyleOf(data));
       setExtraMessageNudgeItems(normalizeMessageNudgeItems(data.messageNudgeItems));
       setExtraLoaded(true);
     } catch (error) {
@@ -1032,7 +1034,8 @@ export default function GroupTrainingEditor() {
         inactivityNudgeDelay: extraInactivityNudgeDelay,
         inactivityNudgeMessage: extraInactivityNudgeMessage,
         smartNudgeEnabled: extraSmartNudgeEnabled ? "true" : "false",
-        messageNudgeEnabled: extraMessageNudgeEnabled ? "true" : "false",
+        bubbleStyle: extraBubbleStyle,
+        messageNudgeEnabled: extraBubbleStyle === "chat" ? "true" : "false",
         messageNudgeItems: extraMessageNudgeItems,
       });
       if (!opts?.quiet) toast({ title: "Extra settings saved" });
@@ -3924,7 +3927,7 @@ export default function GroupTrainingEditor() {
                   <Settings className="w-5 h-5 text-purple-600" />
                   Extra Settings
                 </h2>
-                <p className="text-sm text-gray-500 mt-1">Configure response length, chat behavior, inactivity nudge and Message nudges for all group members</p>
+                <p className="text-sm text-gray-500 mt-1">Response length, the chat opening by itself, the "Still there?" message and the bubble by the chat button, for all group members</p>
               </div>
               <div className="flex gap-2">
                 <Button onClick={() => handleSaveExtraSettings()} disabled={savingExtra} variant="outline">
@@ -4127,15 +4130,35 @@ export default function GroupTrainingEditor() {
               </CardContent>
             </Card>
 
-            {/* Message nudges */}
-            <MessageNudgesCard
-              enabled={extraMessageNudgeEnabled}
-              onEnabledChange={setExtraMessageNudgeEnabled}
-              items={extraMessageNudgeItems}
-              onItemsChange={setExtraMessageNudgeItems}
-              intro="Messages that appear above the chat button one at a time, each taking the place of the last, on every account in this group. When a visitor opens the chat, it starts with only the messages they have already seen."
-              notes={["If you leave all three empty, publishing doesn't change the accounts' own Message nudges. To turn them off everywhere, keep the messages, switch this off and publish."]}
-            />
+            {/* Bubble by the chat button (was Message nudges) */}
+            <Card data-testid="card-group-bubble">
+              <CardHeader>
+                <CardTitle className="text-base">Bubble by the chat button</CardTitle>
+                <CardDescription>What every account in this group shows above its chat button when you publish.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <ChoiceCards
+                  label="Bubble by the chat button"
+                  value={extraBubbleStyle}
+                  onChange={setExtraBubbleStyle}
+                  testId="group-bubble-style"
+                  options={[
+                    { value: "own", label: "Each account's own", help: "Publishing leaves every account's bubble as it is." },
+                    { value: "chat", label: "Chat messages", help: "Every account shows these messages above its chat button; they become the start of the chat." },
+                    { value: "off", label: "Off", help: "Publishing turns the bubble off on every account (their messages are kept)." },
+                  ]}
+                />
+                {extraBubbleStyle === "chat" && (
+                  <MessageNudgesCard
+                    enabled
+                    items={extraMessageNudgeItems}
+                    onItemsChange={setExtraMessageNudgeItems}
+                    intro="Messages that appear above the chat button one at a time, each taking the place of the last. When a visitor opens the chat, it starts with only the messages they have already seen."
+                    notes={["With none written, publishing leaves the accounts' bubbles as they are."]}
+                  />
+                )}
+              </CardContent>
+            </Card>
 
             {/* Bottom action buttons */}
             <div className="flex gap-3 justify-end pt-2">
@@ -4645,7 +4668,7 @@ export default function GroupTrainingEditor() {
               ) : (
                 <div className="space-y-2 text-sm text-muted-foreground">
                   <span className="block">
-                    This saves and then overwrites response length, auto-open, opening sound, inactivity nudge and any Message nudges you wrote on all {groupTraining?.memberCount ?? 0} member accounts.
+                    This saves and then overwrites response length, auto-open, opening sound, the "Still there?" message and the bubble by the chat button (unless it is "Each account's own") on all {groupTraining?.memberCount ?? 0} member accounts.
                   </span>
                   <span className="block text-destructive font-medium">Any different values set on individual accounts will be replaced.</span>
                 </div>

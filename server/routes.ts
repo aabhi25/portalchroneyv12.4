@@ -13017,6 +13017,7 @@ Return ONLY the refined instruction, nothing else.`
         smartNudgeEnabled: "false",
         messageNudgeEnabled: "false",
         messageNudgeItems: null,
+        bubbleStyle: "own",
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -13044,6 +13045,7 @@ Return ONLY the refined instruction, nothing else.`
         smartNudgeEnabled: onOff,
         messageNudgeEnabled: onOff,
         messageNudgeItems: z.unknown().transform(normalizeMessageNudgeItems),
+        bubbleStyle: z.enum(["own", "chat", "off"]),
       }).partial().strip().safeParse(req.body || {});
       if (!parsed.success) {
         const issue = parsed.error.issues[0];

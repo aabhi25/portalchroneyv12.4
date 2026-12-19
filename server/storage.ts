@@ -1,7 +1,7 @@
 // Reference: javascript_database blueprint - updated for chat application
 import { leadHasContact } from "./lib/leadContact";
 import { sumChannel, type ChannelSync, type ChannelSyncTotals } from "@shared/leadSyncBreakdown";
-import { hasMessageNudgeText, normalizeMessageNudgeItems } from "@shared/messageNudges";
+import { groupBubbleStyleOf, groupBubblePublishFields } from "@shared/popupBubble";
 import { stripProtectedFields } from './lib/safeUpdate';
 import { channelCondition } from './services/chatContext/channelSql';
 import type { KnowledgeChannel } from '@shared/knowledgeChannels';
@@ -4738,11 +4738,8 @@ export class DatabaseStorage implements IStorage {
           inactivityNudgeDelay: extraSettings.inactivityNudgeDelay,
           inactivityNudgeMessage: extraSettings.inactivityNudgeMessage,
           smartNudgeEnabled: extraSettings.smartNudgeEnabled,
-          // A group that has written no message nudges leaves each account's own alone.
-          ...(hasMessageNudgeText(extraSettings.messageNudgeItems) ? {
-            messageNudgeEnabled: extraSettings.messageNudgeEnabled,
-            messageNudgeItems: normalizeMessageNudgeItems(extraSettings.messageNudgeItems),
-          } : {}),
+          // The bubble by the chat button: Chat messages, off, or each account's own (see shared/popupBubble.ts).
+          ...groupBubblePublishFields(groupBubbleStyleOf(extraSettings), extraSettings.messageNudgeItems),
         };
         await this.upsertWidgetSettings(member.businessAccountId, updateData);
         businessContextCache.invalidateBusinessCache(member.businessAccountId);

@@ -1,15 +1,16 @@
 import { useRef } from "react";
-import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { MESSAGE_NUDGE_MAX_CHARS, MESSAGE_NUDGE_MAX_DELAY, MESSAGE_NUDGE_MIN_DELAY, type MessageNudgeItem } from "@shared/messageNudges";
 
-/** The Message nudges settings: on an account's Website chat settings and a group's Extra training. */
-export function MessageNudgesCard({ enabled, onEnabledChange, items, onItemsChange, intro, notes = [] }: {
+/**
+ * The Chat messages of the bubble above the chat button (stored as "message nudges"): under the
+ * bubble choice in Website chat › Settings › Pop-ups and in a group's Extra training.
+ */
+export function MessageNudgesCard({ enabled, items, onItemsChange, intro, notes = [] }: {
+  /** Chat messages are the chosen bubble (shows a warning while none is written). */
   enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
   items: MessageNudgeItem[];
   onItemsChange: (items: MessageNudgeItem[]) => void;
   /** Replaces the opening explanation. */
@@ -35,17 +36,8 @@ export function MessageNudgesCard({ enabled, onEnabledChange, items, onItemsChan
   };
 
   return (
-    <Card className="border border-gray-200 bg-white shadow-sm">
-      <CardContent className="py-5 px-6 space-y-5">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h3 className="text-base font-semibold text-gray-900">Message nudges</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              {intro || "Messages that appear above the chat button one at a time, each taking the place of the last. When a visitor opens the chat, it starts with only the messages they have already seen, and replying continues from there."}
-            </p>
-          </div>
-          <Switch checked={enabled} onCheckedChange={onEnabledChange} aria-label="Message nudges" />
-        </div>
+    <div className="space-y-4" data-find="popups-chat-messages">
+        {intro && <p className="text-sm text-gray-500">{intro}</p>}
         {enabled && !items.some((item) => item.message.trim()) && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Write at least one message: nothing shows until you do.</p>
         )}
@@ -102,12 +94,10 @@ export function MessageNudgesCard({ enabled, onEnabledChange, items, onItemsChan
           })}
         </div>
         <ul className="list-disc space-y-1 pl-5 text-xs text-gray-500">
-          <li>They keep popping up on every page, round and round every 15 seconds after the first time, with a click sound and a red count on the chat button, until the visitor opens the chat. ✕ hides them for 45 seconds.</li>
-          <li>While this is on, the Proactive bubble in Nudges &amp; banners is paused.</li>
+          <li>When a visitor opens the chat, it starts with the messages they have already seen, and their reply carries on from there.</li>
           <li>If a journey starts every chat, it waits: its first question appears after the visitor's first reply.</li>
           {notes.map((note) => <li key={note}>{note}</li>)}
         </ul>
-      </CardContent>
-    </Card>
+    </div>
   );
 }

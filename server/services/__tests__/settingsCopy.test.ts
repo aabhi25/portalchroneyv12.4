@@ -32,7 +32,7 @@ assert.equal(websiteHost("https://www.jaro.in/mba"), "jaro.in");
 assert.equal(websiteHost("jaro.in"), "jaro.in");
 // The details panel.
 assert.deepEqual(fieldDetailRows("chatColor", "#111111"), [{ label: "Main colour", value: "#111111", kind: "color" }]);
-assert.deepEqual(fieldDetailRows("messageNudgeEnabled", "false"), [{ label: "Message nudges", value: "Off" }]);
+assert.deepEqual(fieldDetailRows("messageNudgeEnabled", "false"), [{ label: "Chat messages shown", value: "Off" }]);
 assert.deepEqual(fieldDetailRows("inactivityNudgeDelay", "90"), [{ label: "After", value: "90 seconds" }]);
 assert.deepEqual(fieldDetailRows("messageNudgeItems", [{ message: "One", delay: 20 }, { message: " ", delay: 20 }, { message: "Three", delay: 5 }]), [
   { label: "Message 1, after 20 seconds", value: "One" },
