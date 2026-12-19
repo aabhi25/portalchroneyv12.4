@@ -1,6 +1,6 @@
 /**
  * A small one-of-several choice: a segmented control on wide screens, stacked cards on phones.
- * Used for the bubble above the chat button (Off · Simple bubble · Chat messages).
+ * Used for the nudges above the chat button (Off · Quick tips · Opening messages).
  */
 export interface ChoiceOption<T extends string> {
   value: T;

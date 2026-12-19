@@ -1870,7 +1870,7 @@ export const accountGroupExtraSettings = pgTable("account_group_extra_settings",
 
   messageNudgeEnabled: text("message_nudge_enabled").notNull().default("false"),
   messageNudgeItems: jsonb("message_nudge_items"), // Same shape as widget_settings (see shared/messageNudges.ts)
-  // The bubble by the chat button for every account: 'own' | 'chat' | 'off'; null = saved before the choice (see shared/popupBubble.ts)
+  // The nudges above the chat button for every account: 'own' | 'chat' | 'off'; null = saved before the choice (see shared/popupBubble.ts)
   bubbleStyle: text("bubble_style"),
 
   createdAt: timestamp("created_at").notNull().defaultNow(),

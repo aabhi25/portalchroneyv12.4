@@ -5,11 +5,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { MESSAGE_NUDGE_FIRST_MIN_DELAY, MESSAGE_NUDGE_MAX_CHARS, MESSAGE_NUDGE_MAX_DELAY, MESSAGE_NUDGE_MIN_DELAY, type MessageNudgeItem } from "@shared/messageNudges";
 
 /**
- * The Chat messages of the bubble above the chat button (stored as "message nudges"): under the
+ * The Opening messages above the chat button (stored as "message nudges"): under the
  * bubble choice in Website chat › Settings › Pop-ups and in a group's Extra training.
  */
 export function MessageNudgesCard({ enabled, items, onItemsChange, intro, notes = [] }: {
-  /** Chat messages are the chosen bubble (shows a warning while none is written). */
+  /** Opening messages are the chosen nudges (shows a warning while none is written). */
   enabled: boolean;
   items: MessageNudgeItem[];
   onItemsChange: (items: MessageNudgeItem[]) => void;

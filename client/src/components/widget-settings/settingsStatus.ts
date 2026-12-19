@@ -22,7 +22,7 @@ export function websiteSettingsStatus(s: Record<string, unknown> | undefined): R
   const chatWritten = normalizeMessageNudgeItems(s.messageNudgeItems).filter((i) => i.message.trim()).length;
   const autoOpen = s.autoOpenChat && s.autoOpenChat !== "off" && s.autoOpenChat !== "false";
   const others = [autoOpen, on(s.centerBannerEnabled), on(s.reengagementBannerEnabled), on(s.inactivityNudgeEnabled), on(s.showStartersOnPill)].filter(Boolean).length;
-  const bubble = style === "off" ? "No bubble" : style === "simple" ? "Simple bubble" : chatWritten ? `Chat messages (${chatWritten})` : "Chat messages, none written";
+  const bubble = style === "off" ? "No nudges" : style === "simple" ? "Quick tips" : chatWritten ? `Opening messages (${chatWritten})` : "Opening messages, none written";
   out.popups = { text: `${bubble}${others ? ` · ${plural(others, "more pop-up")} on` : ""}`, warning: style === "chat" && !chatWritten };
 
   const starters = startersOf(s.conversationStarters);

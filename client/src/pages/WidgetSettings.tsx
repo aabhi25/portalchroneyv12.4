@@ -1611,7 +1611,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
     setProactiveNudgeMessages(writtenChatMessages.slice(1, 5).map((i) => ({ message: i.message.slice(0, 100), delay: i.delay })));
   };
   const chooseBubbleStyle = (style: BubbleStyle) => {
-    // Chat messages with none written show nothing: start from the Simple bubble's text.
+    // Opening messages with none written show nothing: start from the Quick tips' text.
     if (style === "chat" && !writtenChatMessages.length && simpleMessages.length) copySimpleToChat();
     const sw = bubbleSwitchesFor(style);
     setMessageNudgeEnabled(sw.messageNudgeEnabled);
@@ -1620,10 +1620,10 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const copyOtherList = async (from: "simple" | "chat") => {
     const replacing = from === "simple" ? writtenChatMessages.length > 0 : simpleMessages.length > 0;
     if (replacing && !(await confirmDialog({
-      title: from === "simple" ? "Replace your Chat messages?" : "Replace your Simple bubble messages?",
+      title: from === "simple" ? "Replace your Opening messages?" : "Replace your Quick tips?",
       text: from === "simple"
-        ? "Your Simple bubble messages (the first 3) take the place of the Chat messages."
-        : "Your Chat messages take the place of the Simple bubble messages, cut to 100 characters each.",
+        ? "Your Quick tips (the first 3) take the place of the Opening messages."
+        : "Your Opening messages take the place of the Quick tips, cut to 100 characters each.",
       confirmLabel: "Replace",
     }))) return;
     if (from === "simple") copySimpleToChat(); else copyChatToSimple();
@@ -1635,9 +1635,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
         {from && <button type="button" className="font-medium text-purple-700 hover:underline" onClick={() => copyOtherList(from)}>Use them here</button>}
       </p>
     );
-    if (bubbleStyle === "chat" && simpleMessages.length) return line(`Your ${plural(simpleMessages.length, "Simple bubble message")} ${simpleMessages.length === 1 ? "is" : "are"} kept but not used.`, "simple");
-    if (bubbleStyle === "simple" && writtenChatMessages.length) return line(`Your ${plural(writtenChatMessages.length, "Chat message")} ${writtenChatMessages.length === 1 ? "is" : "are"} kept but not used.`, "chat");
-    if (bubbleStyle === "off" && (simpleMessages.length || writtenChatMessages.length)) return line("Your messages are kept, ready for when you turn the bubble back on.");
+    if (bubbleStyle === "chat" && simpleMessages.length) return line(`Your ${plural(simpleMessages.length, "Quick tip")} ${simpleMessages.length === 1 ? "is" : "are"} kept but not used.`, "simple");
+    if (bubbleStyle === "simple" && writtenChatMessages.length) return line(`Your ${plural(writtenChatMessages.length, "Opening message")} ${writtenChatMessages.length === 1 ? "is" : "are"} kept but not used.`, "chat");
+    if (bubbleStyle === "off" && (simpleMessages.length || writtenChatMessages.length)) return line("Your messages are kept, ready for when you turn the nudges back on.");
     return null;
   })();
 
@@ -1649,11 +1649,11 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const bubbleRow: { status: string; warning: boolean; when: string } = (() => {
     if (bubbleStyle === "off") return { status: "Off", warning: false, when: "by the button" };
     if (bubbleStyle === "simple") {
-      return { status: `Simple bubble · ${plural(simpleMessages.length, "message")}`, warning: simpleMessages.length === 0, when: afterText(firstBubbleDelay, true) };
+      return { status: `Quick tips · ${simpleMessages.length}`, warning: simpleMessages.length === 0, when: afterText(firstBubbleDelay, true) };
     }
-    if (chatMode === "voice-only") return { status: "Chat messages don't show while the chat is voice-only", warning: true, when: "by the button" };
-    if (!writtenChatMessages.length) return { status: "Chat messages · none written, so nothing shows", warning: true, when: "by the button" };
-    return { status: `Chat messages · ${writtenChatMessages.length}`, warning: false, when: afterText(writtenChatMessages[0].delay, true) };
+    if (chatMode === "voice-only") return { status: "Opening messages don't show while the chat is voice-only", warning: true, when: "by the button" };
+    if (!writtenChatMessages.length) return { status: "Opening messages · none written, so nothing shows", warning: true, when: "by the button" };
+    return { status: `Opening messages · ${writtenChatMessages.length}`, warning: false, when: afterText(writtenChatMessages[0].delay, true) };
   })();
 
   const offersOn = [
@@ -1666,7 +1666,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
 
   const popupRows: PopupRow[] = [
     { id: "auto-open", when: "on arrival", label: "Chat opens by itself", icon: MessageSquareText, on: autoOpenOn, status: autoOpenStatus, onOpen: () => openPopupSection("auto-open") },
-    { id: "bubble", when: bubbleRow.when, label: "Bubble by the chat button", icon: MessageCircle, on: bubbleStyle !== "off", status: bubbleRow.status, warning: bubbleRow.warning, onOpen: () => openPopupSection("bubble") },
+    { id: "bubble", when: bubbleRow.when, label: "Nudges above the chat button", icon: MessageCircle, on: bubbleStyle !== "off", status: bubbleRow.status, warning: bubbleRow.warning, onOpen: () => openPopupSection("bubble") },
     {
       id: "starters-on-button", when: "with the button", label: "Starter questions above the button", icon: ListChecks, on: showStartersOnPill,
       status: !showStartersOnPill ? "Off" : startersReady ? plural(conversationStarters.length, "question") : "No starter questions to show",
@@ -1686,13 +1686,13 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
       status: inactivityNudgeEnabled ? `After ${inactivityNudgeDelay}s without a reply · once per chat` : "Off", onOpen: () => openPopupSection("inactivity") },
   ];
   const popupNotes: string[] = [];
-  if (autoOpenOn) popupNotes.push("When the chat opens by itself, the bubble and banners stop for that visit.");
+  if (autoOpenOn) popupNotes.push("When the chat opens by itself, the nudges and banners stop for that visit.");
 
   const anyPopupOn = autoOpenOn || bubbleStyle !== "off" || showStartersOnPill || centerBannerEnabled || reengagementBannerEnabled || inactivityNudgeEnabled;
   const turnAllPopupsOff = async () => {
     if (!(await confirmDialog({
       title: "Turn all pop-ups off?",
-      text: 'The chat opening by itself, the bubble, starter questions above the button, both banners and the "Still there?" message all stop. Your messages are kept. Offers and Help on chosen pages stay as they are.',
+      text: 'The chat opening by itself, the nudges above the chat button, starter questions above the button, both banners and the "Still there?" message all stop. Your messages are kept. Offers and Help on chosen pages stay as they are.',
       confirmLabel: "Turn all off",
     }))) return;
     const before = { autoOpenChat, messageNudgeEnabled, proactiveNudgeEnabled, showStartersOnPill, centerBannerEnabled, reengagementBannerEnabled, inactivityNudgeEnabled };
@@ -3002,14 +3002,14 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                     </Card>
                   </Collapsible>
 
-                  {/* Bubble by the chat button: one choice (Off / Simple bubble / Chat messages) */}
+                  {/* Nudges above the chat button: one choice (Off / Quick tips / Opening messages) */}
                   <Collapsible open={proactiveSectionOpen} onOpenChange={setProactiveSectionOpen}>
                     <Card className="border border-gray-200 bg-white shadow-sm" data-popup-section="bubble" data-find="popups-bubble" data-find-also="popups-chat-messages popups-simple-bubble">
                       <CollapsibleTrigger className="flex w-full items-center gap-3 px-6 py-4 text-left hover:bg-gray-50/50 transition-colors">
                         {proactiveSectionOpen ? <ChevronDown className="w-5 h-5 text-gray-400" /> : <ChevronRight className="w-5 h-5 text-gray-400" />}
                         <MessageCircle className="w-5 h-5 text-purple-600" />
                         <div className="text-left">
-                          <h3 className="text-base font-semibold text-gray-900">Bubble by the chat button</h3>
+                          <h3 className="text-base font-semibold text-gray-900">Nudges above the chat button</h3>
                           <p className={`text-sm font-normal ${bubbleRow.warning ? "text-amber-700" : "text-gray-500"}`}>{bubbleRow.status}</p>
                         </div>
                       </CollapsibleTrigger>
@@ -3017,14 +3017,14 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                         <div className="px-6 pb-6 border-t border-gray-100">
                           <div className="pt-4 space-y-3">
                             <ChoiceCards
-                              label="Bubble by the chat button"
+                              label="Nudges above the chat button"
                               value={bubbleStyle}
                               onChange={chooseBubbleStyle}
                               testId="bubble-style"
                               options={[
-                                { value: "off", label: "Off", help: "No bubble above the chat button." },
-                                { value: "simple", label: "Simple bubble", help: "Short tips, one after another. Clicking opens a new chat." },
-                                { value: "chat", label: "Chat messages", help: "Up to 3 messages that become the start of the chat, so a visitor can simply reply." },
+                                { value: "off", label: "Off", help: "Nothing pops up above the chat button." },
+                                { value: "simple", label: "Quick tips", help: "Short lines, one after another. Clicking one opens a new chat." },
+                                { value: "chat", label: "Opening messages", help: "Up to 3 messages that become the first messages of the chat, so a visitor can simply reply." },
                               ]}
                             />
                             {bubbleStyle !== "off" && (

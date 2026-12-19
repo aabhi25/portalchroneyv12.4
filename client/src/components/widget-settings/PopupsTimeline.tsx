@@ -18,7 +18,7 @@ export interface PopupRow {
   /** Grey status line; "Off" when off. */
   status: string;
   on: boolean;
-  /** On, but visitors see nothing (e.g. Chat messages with none written). */
+  /** On, but visitors see nothing (e.g. Opening messages with none written). */
   warning?: boolean;
   /** Opens this row's settings on the page. */
   onOpen?: () => void;

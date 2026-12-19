@@ -3927,7 +3927,7 @@ export default function GroupTrainingEditor() {
                   <Settings className="w-5 h-5 text-purple-600" />
                   Extra Settings
                 </h2>
-                <p className="text-sm text-gray-500 mt-1">Response length, the chat opening by itself, the "Still there?" message and the bubble by the chat button, for all group members</p>
+                <p className="text-sm text-gray-500 mt-1">Response length, the chat opening by itself, the "Still there?" message and the nudges above the chat button, for all group members</p>
               </div>
               <div className="flex gap-2">
                 <Button onClick={() => handleSaveExtraSettings()} disabled={savingExtra} variant="outline">
@@ -4130,22 +4130,22 @@ export default function GroupTrainingEditor() {
               </CardContent>
             </Card>
 
-            {/* Bubble by the chat button (was Message nudges) */}
+            {/* Nudges above the chat button (Opening messages were Message nudges) */}
             <Card data-testid="card-group-bubble">
               <CardHeader>
-                <CardTitle className="text-base">Bubble by the chat button</CardTitle>
+                <CardTitle className="text-base">Nudges above the chat button</CardTitle>
                 <CardDescription>What every account in this group shows above its chat button when you publish.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <ChoiceCards
-                  label="Bubble by the chat button"
+                  label="Nudges above the chat button"
                   value={extraBubbleStyle}
                   onChange={setExtraBubbleStyle}
                   testId="group-bubble-style"
                   options={[
-                    { value: "own", label: "Each account's own", help: "Publishing leaves every account's bubble as it is." },
-                    { value: "chat", label: "Chat messages", help: "Every account shows these messages above its chat button; they become the start of the chat." },
-                    { value: "off", label: "Off", help: "Publishing turns the bubble off on every account (their messages are kept)." },
+                    { value: "own", label: "Each account's own", help: "Publishing leaves every account's nudges as they are." },
+                    { value: "chat", label: "Opening messages", help: "Every account shows these messages above its chat button; they become the start of the chat." },
+                    { value: "off", label: "Off", help: "Publishing turns the nudges off on every account (their messages are kept)." },
                   ]}
                 />
                 {extraBubbleStyle === "chat" && (
@@ -4154,7 +4154,7 @@ export default function GroupTrainingEditor() {
                     items={extraMessageNudgeItems}
                     onItemsChange={setExtraMessageNudgeItems}
                     intro="Messages that appear above the chat button one at a time, each taking the place of the last. When a visitor opens the chat, it starts with only the messages they have already seen."
-                    notes={["With none written, publishing leaves the accounts' bubbles as they are."]}
+                    notes={["With none written, publishing leaves the accounts' nudges as they are."]}
                   />
                 )}
               </CardContent>
@@ -4668,7 +4668,7 @@ export default function GroupTrainingEditor() {
               ) : (
                 <div className="space-y-2 text-sm text-muted-foreground">
                   <span className="block">
-                    This saves and then overwrites response length, auto-open, opening sound, the "Still there?" message and the bubble by the chat button (unless it is "Each account's own") on all {groupTraining?.memberCount ?? 0} member accounts.
+                    This saves and then overwrites response length, auto-open, opening sound, the "Still there?" message and the nudges above the chat button (unless it is "Each account's own") on all {groupTraining?.memberCount ?? 0} member accounts.
                   </span>
                   <span className="block text-destructive font-medium">Any different values set on individual accounts will be replaced.</span>
                 </div>

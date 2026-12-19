@@ -19,7 +19,7 @@ export function useFindHighlight() {
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     const poll = setInterval(() => {
       const id = CSS.escape(find);
-      // A card that is not on screen (e.g. Chat messages while the Simple bubble is chosen) falls
+      // A card that is not on screen (e.g. Opening messages while Quick tips are chosen) falls
       // back to the card that holds it, marked data-find-also.
       const el = document.querySelector<HTMLElement>(`[data-find="${id}"]`)
         ?? (tries >= 10 ? document.querySelector<HTMLElement>(`[data-find-also~="${id}"]`) : null);
