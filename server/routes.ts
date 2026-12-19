@@ -27660,10 +27660,10 @@ Be constructive and helpful. Return ONLY valid JSON.`;
         return res.status(400).json({ error: "Business account not found" });
       }
 
-      const { avatarType, avatarUrl } = req.body;
+      const { avatarType, avatarUrl, avatarMotion } = req.body;
 
       // Validate avatarType
-      const validAvatarTypes = ['none', 'preset-female-1', 'preset-female-2', 'preset-female-3', 'preset-male-1', 'preset-male-2', 'preset-male-3', 'custom'];
+      const validAvatarTypes = ['none', 'preset-female-1', 'preset-female-2', 'preset-female-3', 'preset-male-1', 'preset-male-2', 'preset-male-3', 'animated-boy', 'animated-girl', 'animated-elephant', 'custom'];
       if (!avatarType || !validAvatarTypes.includes(avatarType)) {
         return res.status(400).json({ error: "Invalid avatar type" });
       }
@@ -27674,9 +27674,16 @@ Be constructive and helpful. Return ONLY valid JSON.`;
       }
 
       // Update widget settings with avatar selection
-      const updateData: Partial<{ avatarType: string; avatarUrl: string | null }> = {
+      const updateData: Partial<{ avatarType: string; avatarUrl: string | null; avatarMotion: string }> = {
         avatarType
       };
+      // Animated characters: how lively they are (lively / quiet / calm).
+      if (avatarMotion !== undefined) {
+        if (!['lively', 'quiet', 'calm'].includes(avatarMotion)) {
+          return res.status(400).json({ error: "Invalid character movement" });
+        }
+        updateData.avatarMotion = avatarMotion;
+      }
 
       if (avatarType === 'custom') {
         updateData.avatarUrl = avatarUrl;

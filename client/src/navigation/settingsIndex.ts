@@ -28,6 +28,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   w("appearance-size", "appearance", "Size & position", "widget size width height position bottom left right offset"),
   w("appearance-launcher", "appearance", "Open from your own button", "widget launcher custom button"),
   w("avatar-picture", "avatar", "Assistant picture", "avatar photo image icon chat avatar"),
+  w("avatar-animated", "avatar", "Animated characters", "animated avatar character boy girl elephant cartoon mascot blink walk lively moving"),
+  w("avatar-motion", "avatar", "How lively the character is", "character movement sounds activities just blinks animation calm quiet"),
   w("voice-modes", "voice", "Chat and voice modes", "chat modes voice only voice mode talk"),
   w("voice-input", "voice", "Voice input", "hold to talk push to talk turn taking noisy"),
   w("voice-selection", "voice", "Voice", "voice selection speaker sound accent"),

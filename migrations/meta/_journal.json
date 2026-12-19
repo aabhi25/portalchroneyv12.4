@@ -582,6 +582,13 @@
       "when": 1797439200000,
       "tag": "0082_group_bubble_style",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797525600000,
+      "tag": "0083_avatar_motion",
+      "breakpoints": true
     }
   ]
 }

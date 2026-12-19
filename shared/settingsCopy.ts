@@ -23,7 +23,7 @@ export const COPY_ITEMS: CopyItem[] = [
   { key: "chat-button", group: "Appearance", label: "Chat button style", description: "How the chat button looks and moves", kind: "fields", fields: ["buttonStyle", "buttonAnimation"] },
   { key: "chat-size", group: "Appearance", label: "Size and position", description: "Chat size, button position and text size", kind: "fields", fields: ["sizePreset", "widgetWidth", "widgetHeight", "widgetPosition", "bubbleSize", "pillBottomOffset", "pillSideOffset", "panelTopOffset", "chatFontSize"] },
   { key: "footer", group: "Appearance", label: "Footer text", description: "The line under the chat box", kind: "fields", fields: ["footerLabelEnabled", "footerLabelText"] },
-  { key: "assistant-picture", group: "Appearance", label: "Assistant picture", description: "The picture shown next to messages", kind: "avatar", fields: ["avatarType", "avatarUrl"] },
+  { key: "assistant-picture", group: "Appearance", label: "Assistant picture", description: "The picture shown next to messages", kind: "avatar", fields: ["avatarType", "avatarUrl", "avatarMotion"] },
 
   { key: "welcome", group: "Welcome & tone", label: "Welcome message", description: "The first message in a chat", kind: "fields", fields: ["welcomeMessageType", "welcomeMessage"] },
   { key: "tone", group: "Welcome & tone", label: "Tone and reply length", description: "Personality and how long replies are", kind: "fields", fields: ["personality", "responseLength"] },
@@ -156,6 +156,7 @@ const FIELD_LABELS: Record<string, string> = {
   footerLabelText: "Footer text",
   avatarType: "Picture type",
   avatarUrl: "Picture",
+  avatarMotion: "Character movement",
   leadsquaredEnabled: "Sync to LeadSquared",
   leadsquaredConnectionType: "Connection method",
   leadsquaredUdsWebhookUrl: "UDS webhook link",

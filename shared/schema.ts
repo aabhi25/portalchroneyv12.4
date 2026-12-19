@@ -940,8 +940,9 @@ export const widgetSettings = pgTable("widget_settings", {
   captchaSecretKeyEnc: text("captcha_secret_key_enc"),
   
   // Avatar customization
-  avatarType: text("avatar_type").notNull().default("none"), // 'none' | 'preset-female-1' | 'preset-female-2' | 'preset-female-3' | 'preset-male-1' | 'preset-male-2' | 'preset-male-3' | 'custom'
+  avatarType: text("avatar_type").notNull().default("none"), // 'none' | 'preset-female-1' | 'preset-female-2' | 'preset-female-3' | 'preset-male-1' | 'preset-male-2' | 'preset-male-3' | 'animated-boy' | 'animated-girl' | 'animated-elephant' | 'custom'
   avatarUrl: text("avatar_url"), // Custom avatar URL (only used when avatarType is 'custom')
+  avatarMotion: text("avatar_motion").notNull().default("lively"), // Animated characters: 'lively' (activities + sounds) | 'quiet' (no sounds) | 'calm' (just blinks); public/chroney-characters.js
   customAvatars: jsonb("custom_avatars"), // Array of custom avatar URLs: [{url: string, uploadedAt: string}]
   
   // Voice Mode customization

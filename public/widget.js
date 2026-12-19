@@ -764,6 +764,7 @@
             proactiveGuidanceActive: config.proactiveGuidanceActive || false,
             avatarType: settings.avatarType || 'none',
             avatarUrl: settings.avatarUrl || null,
+            avatarMotion: settings.avatarMotion || 'lively',
             chatMode: settings.chatMode || 'chat-only',
             voiceModeEnabled: settings.voiceModeEnabled || false,
             voiceModeStyle: settings.voiceModeStyle || 'circular',
@@ -3331,6 +3332,11 @@
         const avatarType = this.config.avatarType;
         const avatarUrl = this.config.avatarUrl;
         
+        if (avatarType && avatarType.indexOf('animated-') === 0) {
+          // Animated character (chroney-characters.js draws it here): its still picture shows until then.
+          const kind = avatarType.slice('animated-'.length);
+          return `<span class="hcx-slot" data-kind="${kind}" style="width: ${size}px; height: ${size}px; border-radius: 50%; display: block; flex-shrink: 0; background: url('${baseUrl}/avatars/avatar-${avatarType}.png') center / cover no-repeat;"></span>`;
+        }
         if (avatarType && avatarType !== 'none') {
           let imgSrc;
           if (avatarType === 'custom') {
@@ -5671,6 +5677,23 @@
       // Append elements
       container.appendChild(button);
       document.body.appendChild(container);
+
+      // Animated character avatar: load its drawing and movement only for accounts that chose one.
+      if (String(this.config.avatarType || '').indexOf('animated-') === 0) {
+        const kind = this.config.avatarType.slice('animated-'.length);
+        const motion = this.config.avatarMotion || 'lively';
+        const startCharacter = () => {
+          try { window.HiChroneyCharacters && window.HiChroneyCharacters.mount(button, kind, motion); } catch (e) {}
+        };
+        if (window.HiChroneyCharacters) startCharacter();
+        else {
+          const characterScript = document.createElement('script');
+          characterScript.src = `${baseUrl}/chroney-characters.js?v=1`;
+          characterScript.async = true;
+          characterScript.onload = startCharacter;
+          document.head.appendChild(characterScript);
+        }
+      }
       if (widgetStartersContainer) {
         document.body.appendChild(widgetStartersContainer);
       }

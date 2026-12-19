@@ -75,6 +75,7 @@ import {
 } from "lucide-react";
 import { PopupsTimeline, type PopupRow } from "@/components/widget-settings/PopupsTimeline";
 import { ChoiceCards } from "@/components/widget-settings/ChoiceCards";
+import { AnimatedCharacter, ANIMATED_CHARACTERS } from "@/components/widget-settings/AnimatedCharacter";
 import { bubbleStyleOf, bubbleSwitchesFor, type BubbleStyle } from "@shared/popupBubble";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { ToastAction } from "@/components/ui/toast";
@@ -114,6 +115,7 @@ interface WidgetSettings {
   voiceInputMode?: string;
   avatarType?: string;
   avatarUrl?: string;
+  avatarMotion?: string;
   customAvatars?: Array<{url: string, uploadedAt: string}>;
   conversationStarters?: string;
   conversationStartersEnabled?: string;
@@ -350,6 +352,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   const [chatMode, setChatMode] = useState("both");
   const [avatarType, setAvatarType] = useState("none");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarMotion, setAvatarMotion] = useState<"lively" | "quiet" | "calm">("lively");
   const [customAvatars, setCustomAvatars] = useState<Array<{url: string, uploadedAt: string}>>([]);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [deletingAvatar, setDeletingAvatar] = useState<string | null>(null);
@@ -550,6 +553,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
       setChatMode(settings.chatMode || "both");
       setAvatarType(settings.avatarType || "none");
       setAvatarUrl(settings.avatarUrl || null);
+      setAvatarMotion(settings.avatarMotion === "quiet" || settings.avatarMotion === "calm" ? settings.avatarMotion : "lively");
       setCustomAvatars((settings.customAvatars as Array<{url: string, uploadedAt: string}>) || []);
       
       // Load conversation starters
@@ -1109,7 +1113,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
         data-container="ai-tutor"></script>`;
 
   const avatarSelectionMutation = useMutation({
-    mutationFn: async (data: { avatarType: string; avatarUrl?: string }) => {
+    mutationFn: async (data: { avatarType: string; avatarUrl?: string; avatarMotion?: string }) => {
       const response = await fetch("/api/widget-settings/avatar", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -4422,6 +4426,62 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                       </div>
                     </div>
 
+                    {/* Animated characters (public/chroney-characters.js) */}
+                    <div data-find="avatar-animated" data-find-also="avatar-motion">
+                      <Label className="text-sm font-semibold text-gray-700 mb-1 block">Animated characters</Label>
+                      <p className="text-xs text-gray-500 mb-3">They blink and look around, and every so often peek, wave, walk along the chat button or hide behind it.</p>
+                      <div className="grid grid-cols-3 gap-3">
+                        {ANIMATED_CHARACTERS.map((character) => (
+                          <button
+                            type="button"
+                            key={character.type}
+                            onClick={() => {
+                              setAvatarType(character.type);
+                              setAvatarUrl(null);
+                              avatarSelectionMutation.mutate({ avatarType: character.type, avatarMotion });
+                            }}
+                            aria-pressed={avatarType === character.type}
+                            data-testid={`avatar-${character.type}`}
+                            className={`relative cursor-pointer p-3 border-2 rounded-xl transition-all ${
+                              avatarType === character.type
+                                ? "border-purple-500 bg-purple-50"
+                                : "border-gray-200 hover:border-purple-300 bg-white"
+                            }`}
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <div className="relative">
+                                <AnimatedCharacter kind={character.kind} size={64} />
+                                {avatarType === character.type && (
+                                  <div className="absolute -top-1 -right-1 w-6 h-6 bg-purple-600 rounded-full flex items-center justify-center">
+                                    <Check className="w-4 h-4 text-white" />
+                                  </div>
+                                )}
+                              </div>
+                              <span className="text-xs font-medium text-gray-700">{character.label}</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      {avatarType.startsWith("animated-") && (
+                        <div className="mt-4" data-find="avatar-motion">
+                          <ChoiceCards
+                            label="How lively"
+                            testId="avatar-motion"
+                            value={avatarMotion}
+                            onChange={(value) => {
+                              setAvatarMotion(value);
+                              avatarSelectionMutation.mutate({ avatarType, avatarMotion: value });
+                            }}
+                            options={[
+                              { value: "lively", label: "Lively, with sounds", help: "Plays a short activity every so often, with a soft sound once the visitor has clicked on the page." },
+                              { value: "quiet", label: "Lively, no sounds", help: "The same activities, without any sound." },
+                              { value: "calm", label: "Just blinks", help: "Only blinks, looks around and breathes. No activities and no sounds." },
+                            ]}
+                          />
+                        </div>
+                      )}
+                    </div>
+
                     {/* Preset Avatars */}
                     <div>
                       <Label className="text-sm font-semibold text-gray-700 mb-3 block">Preset Avatars</Label>
@@ -5419,11 +5479,15 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                         >
                           {avatarType && avatarType !== 'none' ? (
                             <div className="w-14 h-14 rounded-full overflow-hidden">
+                              {avatarType.startsWith("animated-") ? (
+                                <AnimatedCharacter kind={avatarType.slice("animated-".length)} size={56} />
+                              ) : (
                               <img 
                                 src={avatarType === 'custom' ? (avatarUrl || '') : `/avatars/avatar-${avatarType.replace('preset-', '')}.png`}
                                 alt="AI Assistant"
                                 className="w-full h-full object-cover animate-avatar-pulse"
                               />
+                              )}
                             </div>
                           ) : (
                             <MessageCircle className="w-8 h-8" />
@@ -5439,11 +5503,15 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                         >
                           {avatarType && avatarType !== 'none' ? (
                             <div className="w-14 h-14 rounded-full overflow-hidden">
+                              {avatarType.startsWith("animated-") ? (
+                                <AnimatedCharacter kind={avatarType.slice("animated-".length)} size={56} />
+                              ) : (
                               <img 
                                 src={avatarType === 'custom' ? (avatarUrl || '') : `/avatars/avatar-${avatarType.replace('preset-', '')}.png`}
                                 alt="AI Assistant"
                                 className="w-full h-full object-cover animate-avatar-pulse"
                               />
+                              )}
                             </div>
                           ) : (
                             <MessageCircle className="w-8 h-8" />
@@ -5463,11 +5531,15 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                         >
                           {avatarType && avatarType !== 'none' ? (
                             <div className="w-11 h-11 rounded-full overflow-hidden flex-shrink-0 border-2 border-amber-400 shadow-lg">
+                              {avatarType.startsWith("animated-") ? (
+                                <AnimatedCharacter kind={avatarType.slice("animated-".length)} size={40} />
+                              ) : (
                               <img 
                                 src={avatarType === 'custom' ? (avatarUrl || '') : `/avatars/avatar-${avatarType.replace('preset-', '')}.png`}
                                 alt="AI Assistant"
                                 className="w-full h-full object-cover"
                               />
+                              )}
                             </div>
                           ) : (
                             <div className="w-11 h-11 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
@@ -5494,11 +5566,15 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                         >
                           {avatarType && avatarType !== 'none' ? (
                             <div className="w-12 h-12 rounded-full overflow-hidden">
+                              {avatarType.startsWith("animated-") ? (
+                                <AnimatedCharacter kind={avatarType.slice("animated-".length)} size={48} />
+                              ) : (
                               <img 
                                 src={avatarType === 'custom' ? (avatarUrl || '') : `/avatars/avatar-${avatarType.replace('preset-', '')}.png`}
                                 alt="AI Assistant"
                                 className="w-full h-full object-cover animate-avatar-pulse"
                               />
+                              )}
                             </div>
                           ) : (
                             <MessageCircle className="w-7 h-7" />
