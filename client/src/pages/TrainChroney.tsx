@@ -1299,7 +1299,7 @@ export default function TrainChroney({ only }: { only?: "lead-training" } = {}) 
         )}
 
         {(!hasLegacyData || only) && (
-          <Tabs defaultValue={only ?? "instructions"} className="w-full">
+          <Tabs defaultValue={only ?? (new URLSearchParams(window.location.search).get("tab") === "lead-training" ? "lead-training" : "instructions")} className="w-full">
             <TabsList className={`w-full h-auto p-0 bg-transparent border-b border-gray-200 dark:border-gray-800 rounded-none gap-0 justify-start mb-6 ${only ? "hidden" : ""}`}>
               <TabsTrigger 
                 value="instructions" 

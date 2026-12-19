@@ -127,7 +127,7 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
   useFindHighlight();
   // Old addresses (e.g. Nudges & banners, Message nudges) open the screen that has them now.
   useEffect(() => {
-    if (moved) setLocation(`${hubSettingsPath(areaId)}/${moved}${window.location.search}`, { replace: true });
+    if (moved) setLocation(moved.startsWith("/") ? moved : `${hubSettingsPath(areaId)}/${moved}${window.location.search}`, { replace: true });
   }, [moved, areaId, setLocation]);
   const { data: widgetSettings } = useQuery<Record<string, unknown>>({ queryKey: ["/api/widget-settings"], enabled: areaId === "website" && !!area?.visible(access) });
   const statuses = areaId === "website" ? websiteSettingsStatus(widgetSettings) : {};
@@ -164,7 +164,7 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
       <button
         type="button"
         onClick={() => setLocation(hubSettingsPath(areaId))}
-        className={`mb-3 inline-flex items-center gap-0.5 text-[14px] text-purple-700 hover:text-purple-900 ${item.wide ? "" : "xl:hidden"}`}
+        className="mb-3 inline-flex items-center gap-0.5 text-[14px] text-purple-700 hover:text-purple-900 xl:hidden"
         data-testid="area-settings-back"
       >
         <ChevronLeft className="h-4 w-4" />
@@ -184,20 +184,10 @@ export default function AreaSettingsPage({ areaId, itemKey, user }: { areaId: Hu
     </SettingsErrorBoundary>
   );
 
-  // The chat widget designer has its own live preview, so it gets the full width.
-  if (item.wide) {
-    return (
-      <div className="w-full px-4 pt-6 md:px-8">
-        <div className="mx-auto max-w-[1400px]">{header}</div>
-        {body}
-      </div>
-    );
-  }
-
   return (
-    <div className="mx-auto grid w-full max-w-[1400px] gap-8 px-4 py-8 md:px-8 xl:grid-cols-[300px_minmax(0,1fr)]">
+    <div className={`mx-auto grid w-full gap-8 px-4 py-8 md:px-8 xl:grid-cols-[300px_minmax(0,1fr)] ${item.wide ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
       <div className="hidden xl:block">
-        <div className="sticky top-4">
+        <div className="sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto pb-4">
           <SettingsList area={area} items={items} activeKey={item.key} onOpen={setLocation} statuses={statuses} />
         </div>
       </div>

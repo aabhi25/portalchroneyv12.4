@@ -450,6 +450,8 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
   
   // Track active tab for Live Preview visibility
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  // The live preview opened as a side panel (screens narrower than 1536px).
+  const [previewOpen, setPreviewOpen] = useState(false);
   
   // Pop-ups: one section open at a time (opened from its row in "What a visitor sees" or by search).
   const [openPopup, setOpenPopup] = useState<PopupSection | null>(() => popupSectionForFind(readFindParam()));
@@ -1819,9 +1821,9 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
           </TabsList>
 
           {/* Split Layout - 2 columns when Live Preview is shown, full width otherwise */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_420px] gap-6">
             {/* Left Panel - Settings (spans full width when no Live Preview) */}
-            <div className={`space-y-6 ${(activeTab !== "appearance" && activeTab !== "avatar") ? "lg:col-span-2" : ""}`}>
+            <div className={`space-y-6 ${(activeTab !== "appearance" && activeTab !== "avatar") ? "2xl:col-span-2" : ""}`}>
               {/* Style Tab */}
               <TabsContent value="appearance" className="space-y-4 mt-4">
                 <Card data-find="appearance-colours" className="shadow-lg border border-gray-200 bg-white">
@@ -5359,8 +5361,24 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
             </div>
 
             {/* Right Panel - Live Preview (Sticky) - Only show on Style and Avatar tabs */}
+          {(activeTab === "appearance" || activeTab === "avatar") && !previewOpen && (
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="2xl:hidden fixed bottom-6 right-6 z-40 inline-flex items-center rounded-full bg-purple-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg hover:bg-purple-700"
+              data-testid="button-open-preview"
+            >
+              <Eye className="mr-2 h-4 w-4" /> Preview
+            </button>
+          )}
           {(activeTab === "appearance" || activeTab === "avatar") && (
-          <div className="lg:sticky lg:top-40 h-fit">
+          // Beside the settings on very wide screens; below that it opens as a side panel from the Preview button.
+          <div className={`h-fit 2xl:sticky 2xl:top-4 2xl:block 2xl:w-auto 2xl:max-h-none 2xl:overflow-visible ${previewOpen ? "fixed right-4 top-4 z-40 w-[380px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl shadow-2xl" : "hidden"}`}>
+            <div className="2xl:hidden flex justify-end bg-white px-3 py-2 border-b">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewOpen(false)} data-testid="button-close-preview">
+                <X className="mr-1 h-4 w-4" /> Close preview
+              </Button>
+            </div>
             <Card className="shadow-xl border-gray-200/60 bg-white/80 backdrop-blur-sm overflow-hidden">
               <CardHeader className="border-b bg-gradient-to-r from-purple-50/50 to-pink-50/50">
                 <div className="flex items-center justify-between">

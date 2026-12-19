@@ -1,7 +1,6 @@
 import type { MeResponseDto } from "@shared/dto";
 import Settings from "@/pages/Settings";
 import WidgetSettings, { type WidgetSettingsTab } from "@/pages/WidgetSettings";
-import TrainChroney from "@/pages/TrainChroney";
 import OtpSettings from "@/pages/OtpSettings";
 import CategorySettings from "@/pages/CategorySettings";
 import WhatsApp from "@/pages/WhatsApp";
@@ -35,7 +34,6 @@ const SCREENS: Partial<Record<`${HubAreaId}/${string}`, (user: MeResponseDto | n
   "website/shopping": widget("shopping"),
   "website/popups": widget("popups"),
   "website/install": widget("embed"),
-  "website/lead-capture": () => <TrainChroney only="lead-training" />,
   "website/verification": () => <OtpSettings embedded />,
   "website/categories": () => <CategorySettings embedded />,
 
@@ -58,6 +56,8 @@ const SCREENS: Partial<Record<`${HubAreaId}/${string}`, (user: MeResponseDto | n
 const MOVED: Partial<Record<`${HubAreaId}/${string}`, string>> = {
   "website/nudges": "popups",
   "website/message-nudges": "popups",
+  // In Training › Instructions › Lead Training (a full address leaves the area).
+  "website/lead-capture": "/train-chroney?tab=lead-training",
 };
 
 export function movedSettingKey(area: HubAreaId, key: string): string | undefined {

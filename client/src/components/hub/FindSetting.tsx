@@ -44,6 +44,9 @@ export function buildEntries(access: HubAccess): Entry[] {
     if (!item) continue;
     out.push({ label: e.label, place: `${area.label} › ${item.label}`, href: `${settingsItemHref(area, item)}?find=${e.id}`, also: e.also, inside: true });
   }
+  if (access.training) {
+    out.push({ label: "Lead training", place: "Training › Instructions", href: "/train-chroney?tab=lead-training", formerly: "Details to collect · lead capture · contact details to ask for · Website chat › Settings › Details to collect" });
+  }
   out.push({ label: "Account & password", place: "Settings", href: SETTINGS_PATHS.account });
   if (access.isSuperAdminViewing) {
     out.push({ label: "Connected apps", place: "Settings", href: SETTINGS_PATHS.integrations, formerly: "CRM & integrations · LeadSquared · Salesforce · Custom CRM · Shopify · ERP" });
