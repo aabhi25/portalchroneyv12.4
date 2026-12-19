@@ -14,7 +14,8 @@
     "db:push": "node -e \"console.error('db:push is disabled: change shared/schema.ts, then npm run db:generate -- --name <what_changed> and npm run db:migrate (see server/migrate.ts).'); process.exit(1)\"",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/migrate.ts",
-    "widget:minify": "terser public/widget.js -o public/widget.min.js --compress --mangle"
+    "widget:minify": "terser public/widget.js -o public/widget.min.js --compress --mangle",
+    "characters:build": "node scripts/characters/build.mjs"
   },
   "dependencies": {
     "@anam-ai/js-sdk": "^4.27.1",

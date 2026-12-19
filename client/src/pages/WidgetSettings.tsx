@@ -4429,7 +4429,7 @@ export default function WidgetSettings({ initialTab = "appearance" }: { initialT
                     {/* Animated characters (public/chroney-characters.js) */}
                     <div data-find="avatar-animated" data-find-also="avatar-motion">
                       <Label className="text-sm font-semibold text-gray-700 mb-1 block">Animated characters</Label>
-                      <p className="text-xs text-gray-500 mb-3">They blink and look around, and every so often peek, wave, walk along the chat button or hide behind it.</p>
+                      <p className="text-xs text-gray-500 mb-3">3D characters that blink and look around, and every so often wave, spin, peek, walk along the chat button, hide behind it or jump out of it.</p>
                       <div className="grid grid-cols-3 gap-3">
                         {ANIMATED_CHARACTERS.map((character) => (
                           <button

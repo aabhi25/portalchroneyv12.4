@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A live preview of an animated chat character (boy, girl or elephant): the same drawing and idle
- * movement (blinking, looking around, breathing) the website chat button uses. It loads
- * /chroney-characters.js once; until then the still picture shows.
+ * A live preview of a 3D chat character (boy, girl or elephant): the same drawing and movement
+ * the website chat button uses (blinking, looking around, now and then a short silent activity).
+ * It loads /chroney-characters.js once; until then, or if the browser cannot draw 3D, the still
+ * picture shows.
  */
-type Characters = { avatarHtml: (kind: string) => string; injectCss: () => void };
+type Characters = { attach: (canvas: HTMLCanvasElement, kind: string) => (() => void) | null };
 
 let loading: Promise<Characters | null> | null = null;
 function loadCharacters(): Promise<Characters | null> {
@@ -14,7 +15,7 @@ function loadCharacters(): Promise<Characters | null> {
   if (!loading) {
     loading = new Promise((resolve) => {
       const script = document.createElement("script");
-      script.src = "/chroney-characters.js?v=1";
+      script.src = "/chroney-characters.js?v=2";
       script.async = true;
       script.onload = () => resolve(w.HiChroneyCharacters ?? null);
       script.onerror = () => { loading = null; resolve(null); };
@@ -31,29 +32,30 @@ export const ANIMATED_CHARACTERS = [
 ] as const;
 
 export function AnimatedCharacter({ kind, size = 64 }: { kind: string; size?: number }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [ready, setReady] = useState(false);
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [live, setLive] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    let stop: (() => void) | null = null;
     loadCharacters().then((chars) => {
       if (cancelled || !chars || !ref.current) return;
-      chars.injectCss();
-      ref.current.innerHTML = chars.avatarHtml(kind);
-      setReady(true);
+      stop = chars.attach(ref.current, kind);
+      if (stop) setLive(true);
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; stop?.(); setLive(false); };
   }, [kind]);
   return (
     <span
-      ref={ref}
       aria-hidden="true"
       className="block rounded-full overflow-hidden"
       style={{
         width: size,
         height: size,
         lineHeight: 0,
-        background: ready ? undefined : `url(/avatars/avatar-animated-${kind}.png) center / cover no-repeat`,
+        background: live ? undefined : `url(/avatars/avatar-animated-${kind}.png) center / cover no-repeat`,
       }}
-    />
+    >
+      <canvas ref={ref} style={{ width: size, height: size, display: "block" }} />
+    </span>
   );
 }

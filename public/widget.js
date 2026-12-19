@@ -3333,7 +3333,7 @@
         const avatarUrl = this.config.avatarUrl;
         
         if (avatarType && avatarType.indexOf('animated-') === 0) {
-          // Animated character (chroney-characters.js draws it here): its still picture shows until then.
+          // Animated 3D character (chroney-characters.js draws it here): its still picture shows until then.
           const kind = avatarType.slice('animated-'.length);
           return `<span class="hcx-slot" data-kind="${kind}" style="width: ${size}px; height: ${size}px; border-radius: 50%; display: block; flex-shrink: 0; background: url('${baseUrl}/avatars/avatar-${avatarType}.png') center / cover no-repeat;"></span>`;
         }
@@ -5688,7 +5688,7 @@
         if (window.HiChroneyCharacters) startCharacter();
         else {
           const characterScript = document.createElement('script');
-          characterScript.src = `${baseUrl}/chroney-characters.js?v=1`;
+          characterScript.src = `${baseUrl}/chroney-characters.js?v=2`;
           characterScript.async = true;
           characterScript.onload = startCharacter;
           document.head.appendChild(characterScript);
